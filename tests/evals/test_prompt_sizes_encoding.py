@@ -9,7 +9,9 @@ def test_write_prompt_sizes_uses_utf8_for_unicode(monkeypatch, tmp_path):
     real_write_text = Path.write_text
 
     def windows_write_text(path, data, encoding=None, errors=None, newline=None):
-        return real_write_text(path, data, encoding=encoding or "cp1252", errors=errors, newline=newline)
+        fallback = locale.getpreferredencoding(False)
+        return real_write_text(path, data, encoding=encoding if encoding is not None else fallback,
+                               errors=errors, newline=newline)
 
     monkeypatch.setattr(Path, "write_text", windows_write_text)
 
