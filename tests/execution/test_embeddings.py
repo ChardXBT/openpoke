@@ -1,6 +1,5 @@
 import hashlib
 import os
-import pathlib
 from pathlib import Path
 
 import pytest
@@ -15,7 +14,7 @@ def _cache_path(root: Path, text: str) -> Path:
 
 def _install_partial_write_failure(monkeypatch) -> None:
     """Make direct and atomic text writers fail after a partial write."""
-    real_path_open = pathlib._NormalAccessor.open
+    real_write_text = Path.write_text
     real_fdopen = os.fdopen
 
     class PartialWriter:
@@ -44,14 +43,19 @@ def _install_partial_write_failure(monkeypatch) -> None:
             self.handle.close()
             return False
 
-    def writer_or_real(real_open, file, mode="r", *args, **kwargs):
-        handle = real_open(file, mode, *args, **kwargs)
+    def partial_fdopen(fd, mode="r", *args, **kwargs):
+        handle = real_fdopen(fd, mode, *args, **kwargs)
         if any(flag in mode for flag in ("w", "a", "+")):
             return PartialWriter(handle)
         return handle
 
-    monkeypatch.setattr(pathlib._NormalAccessor, "open", staticmethod(lambda file, mode="r", *args, **kwargs: writer_or_real(real_path_open, file, mode, *args, **kwargs)))
-    monkeypatch.setattr(os, "fdopen", lambda fd, mode="r", *args, **kwargs: writer_or_real(real_fdopen, fd, mode, *args, **kwargs))
+    def partial_write_text(path, content, *args, **kwargs):
+        partial = content[: max(1, len(content) // 2)]
+        real_write_text(path, partial, *args, **kwargs)
+        raise OSError("simulated crash during write")
+
+    monkeypatch.setattr(Path, "write_text", partial_write_text)
+    monkeypatch.setattr(os, "fdopen", partial_fdopen)
 
 
 def _temporary_files(directory: Path) -> list[str]:
