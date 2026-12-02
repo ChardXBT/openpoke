@@ -1,8 +1,8 @@
 """Regression coverage for atomic prompt-cache row artifact writes."""
 
-import tempfile
 import json
 import os
+import tempfile
 import time
 from pathlib import Path
 
@@ -79,6 +79,43 @@ def install_partial_write_crash(monkeypatch, target: Path) -> None:
     monkeypatch.setattr(os, "fdopen", fdopen_maybe_partial)
 
 
+EXPECTED_ROWS_JSON = """[
+  {
+    "prompt_tokens": 1200,
+    "completion_tokens": 20,
+    "cost_usd": 0.0,
+    "latency_s": 0.0,
+    "cached_prompt_tokens": 0,
+    "cache_creation_tokens": 1200
+  },
+  {
+    "prompt_tokens": 1200,
+    "completion_tokens": 20,
+    "cost_usd": 0.0,
+    "latency_s": 0.0,
+    "cached_prompt_tokens": 1200,
+    "cache_creation_tokens": 0
+  },
+  {
+    "prompt_tokens": 1200,
+    "completion_tokens": 20,
+    "cost_usd": 0.0,
+    "latency_s": 0.0,
+    "cached_prompt_tokens": 1200,
+    "cache_creation_tokens": 0
+  },
+  {
+    "prompt_tokens": 1200,
+    "completion_tokens": 20,
+    "cost_usd": 0.0,
+    "latency_s": 0.0,
+    "cached_prompt_tokens": 1200,
+    "cache_creation_tokens": 0
+  }
+]
+"""
+
+
 def temporary_files(directory: Path) -> list[str]:
     return sorted(path.name for path in directory.glob(".*.tmp"))
 
@@ -88,42 +125,8 @@ def test_caching_rows_json_round_trips_exact_bytes(tmp_path, monkeypatch):
 
     assert main(["--out", str(tmp_path)]) == 0
 
-    expected_rows = [
-        {
-            "prompt_tokens": 1200,
-            "completion_tokens": 20,
-            "cost_usd": 0.0,
-            "latency_s": 0.0,
-            "cached_prompt_tokens": 0,
-            "cache_creation_tokens": 1200,
-        },
-        {
-            "prompt_tokens": 1200,
-            "completion_tokens": 20,
-            "cost_usd": 0.0,
-            "latency_s": 0.0,
-            "cached_prompt_tokens": 1200,
-            "cache_creation_tokens": 0,
-        },
-        {
-            "prompt_tokens": 1200,
-            "completion_tokens": 20,
-            "cost_usd": 0.0,
-            "latency_s": 0.0,
-            "cached_prompt_tokens": 1200,
-            "cache_creation_tokens": 0,
-        },
-        {
-            "prompt_tokens": 1200,
-            "completion_tokens": 20,
-            "cost_usd": 0.0,
-            "latency_s": 0.0,
-            "cached_prompt_tokens": 1200,
-            "cache_creation_tokens": 0,
-        },
-    ]
-    assert (tmp_path / "rows.json").read_text(encoding="utf-8") == json.dumps(expected_rows, indent=2) + "\n"
-    assert json.loads((tmp_path / "rows.json").read_text(encoding="utf-8")) == expected_rows
+    assert (tmp_path / "rows.json").read_bytes() == EXPECTED_ROWS_JSON.encode("utf-8")
+    assert len(json.loads(EXPECTED_ROWS_JSON)) == 4
     assert temporary_files(tmp_path) == []
 
 
