@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 
 import pytest
 
@@ -68,6 +69,172 @@ def test_budget_blocks_over_cap(tmp_path):
 def test_budget_persists(tmp_path):
     Budget(1.0, tmp_path / "l.json").charge(0.25)
     assert Budget(1.0, tmp_path / "l.json").spent() == pytest.approx(0.25)
+
+
+def test_budget_write_failure_preserves_old_ledger_and_cleans_temp(tmp_path, monkeypatch):
+    import evals.harness.llm as llm_module
+
+    ledger = tmp_path / "ledger.json"
+    original = '{"spent_usd": 0.5, "calls": 2}'
+    ledger.write_text(original, encoding="utf-8")
+
+    class PartialWriter:
+        def __init__(self, descriptor):
+            self.descriptor = descriptor
+
+        def write(self, text):
+            llm_module.os.write(self.descriptor, text[:12].encode("utf-8"))
+            raise OSError("simulated crash during write")
+
+        def flush(self):
+            pass
+
+        def fileno(self):
+            return self.descriptor
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            llm_module.os.close(self.descriptor)
+            return False
+
+    def failing_fdopen(descriptor, *args, **kwargs):
+        return PartialWriter(descriptor)
+
+    monkeypatch.setattr(llm_module.os, "fdopen", failing_fdopen)
+
+    with pytest.raises(OSError, match="simulated crash during write"):
+        Budget(1.0, ledger).charge(0.25)
+
+    assert ledger.read_text(encoding="utf-8") == original
+    assert [path.name for path in tmp_path.iterdir()] == [ledger.name]
+
+
+def test_budget_ledger_write_round_trips_without_temp_files(tmp_path):
+    ledger = tmp_path / "nested" / "ledger.json"
+    Budget(1.0, ledger).charge(0.25)
+
+    assert json.loads(ledger.read_text(encoding="utf-8")) == {"spent_usd": 0.25, "calls": 1}
+    assert [path.name for path in ledger.parent.iterdir()] == [ledger.name]
+    reloaded = Budget(1.0, ledger)
+    assert reloaded.spent() == pytest.approx(0.25)
+    reloaded.charge(-100.0)
+    assert json.loads(ledger.read_text(encoding="utf-8")) == {"spent_usd": 0.25, "calls": 2}
+
+
+def test_atomic_ledger_write_edge_payloads(tmp_path):
+    import evals.harness.llm as llm_module
+
+    target = tmp_path / "ledger.json"
+    payloads = [
+        "",
+        "café schedule — 東京\n",
+        json.dumps({"spent_usd": 1e300, "calls": 0, "pad": "x" * 10_000}, ensure_ascii=False),
+    ]
+    for content in payloads * 2:
+        llm_module._write_text_atomic(target, content)
+        assert target.read_text(encoding="utf-8") == content
+    assert [path.name for path in tmp_path.iterdir()] == [target.name]
+
+
+def test_atomic_ledger_write_retries_replace_permission_error(tmp_path, monkeypatch):
+    import evals.harness.llm as llm_module
+
+    target = tmp_path / "ledger.json"
+    target.write_text('{"spent_usd": 0.0, "calls": 0}', encoding="utf-8")
+    real_replace = llm_module.os.replace
+    real_fsync = llm_module.os.fsync
+    attempts = 0
+    sleeps = []
+    fsyncs = []
+
+    def flaky_replace(source, destination):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise PermissionError("reader still has the file open")
+        return real_replace(source, destination)
+
+    def spy_fsync(descriptor):
+        fsyncs.append(descriptor)
+        return real_fsync(descriptor)
+
+    monkeypatch.setattr(llm_module.os, "replace", flaky_replace)
+    monkeypatch.setattr(llm_module.os, "fsync", spy_fsync)
+    monkeypatch.setattr(llm_module.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    llm_module._write_text_atomic(target, '{"spent_usd": 0.25, "calls": 1}')
+
+    assert attempts == 3
+    assert len(sleeps) == 2
+    assert len(fsyncs) == 1
+    assert json.loads(target.read_text(encoding="utf-8")) == {"spent_usd": 0.25, "calls": 1}
+
+
+def test_atomic_ledger_write_raises_after_replace_retries_and_cleans_temp(tmp_path, monkeypatch):
+    import evals.harness.llm as llm_module
+
+    target = tmp_path / "ledger.json"
+    original = '{"spent_usd": 0.0, "calls": 0}'
+    target.write_text(original, encoding="utf-8")
+    attempts = 0
+
+    def locked_replace(source, destination):
+        nonlocal attempts
+        attempts += 1
+        raise PermissionError("reader still has the file open")
+
+    monkeypatch.setattr(llm_module.os, "replace", locked_replace)
+    monkeypatch.setattr(llm_module.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(PermissionError, match="reader still has the file open"):
+        llm_module._write_text_atomic(target, '{"spent_usd": 0.25, "calls": 1}')
+
+    assert attempts == 5
+    assert target.read_text(encoding="utf-8") == original
+    assert [path.name for path in tmp_path.iterdir()] == [target.name]
+
+
+def test_atomic_ledger_write_concurrent_readers_never_see_partial_file(tmp_path):
+    import evals.harness.llm as llm_module
+
+    target = tmp_path / "ledger.json"
+    width = 2000
+    llm_module._write_text_atomic(target, json.dumps({"spent_usd": 0.0, "calls": 0, "pad": "0" * width}))
+    errors: list[BaseException] = []
+    stop = threading.Event()
+
+    def writer() -> None:
+        try:
+            for iteration in range(1, 31):
+                llm_module._write_text_atomic(
+                    target,
+                    json.dumps({"spent_usd": float(iteration), "calls": iteration, "pad": str(iteration) * width}),
+                )
+        except BaseException as exc:  # pragma: no cover - failure is asserted below
+            errors.append(exc)
+        finally:
+            stop.set()
+
+    def reader() -> None:
+        while not stop.is_set():
+            try:
+                value = json.loads(target.read_text(encoding="utf-8"))
+                expected = str(int(value["spent_usd"])) * width
+                if value["pad"] != expected or int(value["calls"]) != int(value["spent_usd"]):
+                    errors.append(AssertionError("reader saw a partial ledger"))
+            except BaseException as exc:  # pragma: no cover - failure is asserted below
+                errors.append(exc)
+
+    threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert errors == []
 
 
 class _Pricing(Pricing):

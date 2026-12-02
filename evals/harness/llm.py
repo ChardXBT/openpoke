@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import tempfile
 import threading
 import time
 from dataclasses import dataclass
@@ -28,6 +29,43 @@ MODELS_CACHE = Path(__file__).resolve().parents[1] / ".cache" / "models.json"
 RUNS_DIR = Path(__file__).resolve().parents[1] / "runs"
 
 Transport = Callable[[str, dict, dict], Awaitable[tuple[int, dict]]]
+
+_ATOMIC_REPLACE_ATTEMPTS = 5
+_ATOMIC_REPLACE_RETRY_DELAY = 0.05
+
+
+def _write_text_atomic(path: Path, content: str) -> None:
+    """Write text so readers only see the old or the new complete file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=path.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        try:
+            handle = os.fdopen(descriptor, "w", encoding="utf-8")
+        except Exception:
+            os.close(descriptor)
+            raise
+        with handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+
+        for attempt in range(_ATOMIC_REPLACE_ATTEMPTS):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == _ATOMIC_REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(_ATOMIC_REPLACE_RETRY_DELAY)
+    except BaseException:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 class BudgetExceeded(RuntimeError):
@@ -64,9 +102,8 @@ class Budget:
         with self._lock:
             self._spent += max(0.0, float(usd))
             self._calls += 1
-            self.ledger.parent.mkdir(parents=True, exist_ok=True)
-            self.ledger.write_text(
-                json.dumps({"spent_usd": round(self._spent, 6), "calls": self._calls}), encoding="utf-8"
+            _write_text_atomic(
+                self.ledger, json.dumps({"spent_usd": round(self._spent, 6), "calls": self._calls})
             )
 
 
