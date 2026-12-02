@@ -125,3 +125,40 @@ def test_batch_manager_marks_unstartable_run_failed(env):
     result = asyncio.run(manager.execute_agent("Flight search", "find flights"))
     assert not result.success
     assert reg.get(rec.id).state == "failed"
+
+
+MALFORMED_RESPONSES = [
+    pytest.param(None, id="top-level-null"),
+    pytest.param([], id="top-level-list"),
+    pytest.param("raw text", id="top-level-scalar"),
+    pytest.param({}, id="missing-choices"),
+    pytest.param({"choices": None}, id="null-choices"),
+    pytest.param({"choices": []}, id="empty-choices"),
+    pytest.param({"choices": "raw text"}, id="scalar-choices"),
+    pytest.param({"choices": [None]}, id="null-choice"),
+    pytest.param({"choices": [{"message": None}]}, id="null-message"),
+    pytest.param({"choices": [{"message": "raw text"}]}, id="scalar-message"),
+    pytest.param({"choices": [{"message": {}}]}, id="empty-message"),
+    pytest.param({"choices": [{"message": {"content": 42}}]}, id="numeric-content"),
+    pytest.param({"choices": [{"message": {"content": True}}]}, id="boolean-content"),
+    pytest.param({"choices": [{"message": {"content": []}}]}, id="list-content"),
+    pytest.param({"choices": [{"message": {"content": {}}}]}, id="object-content"),
+    pytest.param({"choices": [{"message": {"content": "", "tool_calls": "raw text"}}]}, id="scalar-tool-calls"),
+    pytest.param({"choices": [{"message": {"content": "", "tool_calls": [None]}}]}, id="null-tool-call"),
+]
+
+
+@pytest.mark.parametrize("malformed_response", MALFORMED_RESPONSES)
+def test_malformed_model_response_fails_closed(env, malformed_response):
+    reg, runtime_mod, settings, monkeypatch = env
+    monkeypatch.setattr(runtime_mod, "get_settings", lambda: settings("reference"))
+    monkeypatch.setattr(runtime_mod, "request_chat_completion", _scripted([malformed_response]))
+    monkeypatch.setattr(runtime_mod.loops, "_default_trigger_lookup", lambda name: False)
+
+    rt = runtime_mod.ExecutionAgentRuntime("Email to Alice")
+    result = asyncio.run(rt.execute("Draft the email"))
+
+    assert not result.success
+    assert result.error.startswith("LLM response malformed")
+    assert result.response == f"Failed to complete task: {result.error}"
+    assert reg.get(reg.find("Email to Alice").id).state == "failed"

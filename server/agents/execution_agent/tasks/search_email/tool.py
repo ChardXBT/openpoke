@@ -7,7 +7,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from server.config import get_settings
 from server.logging_config import logger
-from server.openrouter_client import request_chat_completion
+from server.openrouter_client import extract_assistant_message, request_chat_completion
 from server.services.execution import get_execution_agent_logs
 from server.services.gmail import (
     EmailTextCleaner,
@@ -224,8 +224,14 @@ async def _execute_tool_calls(
     completion_ids: Optional[List[str]] = None
 
     for call in tool_calls:
+        if not isinstance(call, dict):
+            responses.append(_create_error_response(SEARCH_TOOL_NAME, None, "Malformed tool call"))
+            continue
         call_id = call.get("id") or SEARCH_TOOL_NAME
-        function = call.get("function") or {}
+        function = call.get("function")
+        if not isinstance(function, dict):
+            responses.append(_create_error_response(call_id, None, "Malformed tool call"))
+            continue
         name = function.get("name") or ""
         raw_arguments = function.get("arguments", {})
         arguments, parse_error = _parse_arguments(raw_arguments)
@@ -377,9 +383,9 @@ def _build_response(
     return [email.model_dump(exclude_none=True) for email in payload.emails]
 
 
-def _extract_assistant_message(response: Dict[str, Any]) -> Dict[str, Any]:
+def _extract_assistant_message(response: Any) -> Dict[str, Any]:
     """Extract assistant message from OpenRouter API response."""
-    return response.get("choices", [{}])[0].get("message", {})
+    return extract_assistant_message(response)
 
 
 def _parse_arguments(raw_arguments: Any) -> Tuple[Dict[str, Any], Optional[str]]:
