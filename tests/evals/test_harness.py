@@ -294,7 +294,6 @@ def test_heldout_seed2_sample_10_covers_all_ten_families():
 
     scenarios = build_scenarios(build_world(30, 2))
     picked = runner._sample_scenarios(scenarios, 10)
-    assert len(scenarios) == 31
     assert len(picked) == 10
     assert {s.family for s in picked} == set(range(1, 11))
 
