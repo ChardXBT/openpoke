@@ -1,5 +1,8 @@
 """Compute first-call prompt sizes for every setup and size (offline). Writes evals/results/prompt_sizes.json.
 
+The sample uses the first scenario from each family so every routing turn shape is represented.
+The work directory defaults to the standard system temporary directory.
+
     python -m evals.harness.prompt_sizes
 """
 import os, sys, json, statistics, tempfile

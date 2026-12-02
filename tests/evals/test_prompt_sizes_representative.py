@@ -13,7 +13,7 @@ SIZES = (30, 200, 1000, 5000, 20000)
 SETUP_COUNT = 4
 
 
-def _install_fast_offline_world(monkeypatch, families, tmp_path=None, use_temp=True):
+def _install_fast_offline_world(monkeypatch, families, tmp_path, use_temp=True):
     if use_temp:
         monkeypatch.setenv("TEMP", str(tmp_path))
 
@@ -52,7 +52,10 @@ def _run_prompt_sizes(monkeypatch, tmp_path, families, use_temp=True):
 
 
 def test_prompt_sizes_sample_covers_every_scenario_family(monkeypatch, tmp_path):
-    families = [1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 10]
+    families = [
+        1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 5,
+        6, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9, 9, 10, 10, 10,
+    ]
 
     calls, _ = _run_prompt_sizes(monkeypatch, tmp_path, families)
 
