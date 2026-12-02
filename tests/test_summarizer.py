@@ -1,6 +1,7 @@
 """Conversation summarization behaviour at its storage and model boundaries."""
 
 import asyncio
+import inspect
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -66,6 +67,8 @@ def _install_harness(
         calls.append(kwargs)
         if responder is not None:
             outcome = responder(kwargs=kwargs, call_count=len(calls), conversation_log=conversation_log)
+            if inspect.isawaitable(outcome):
+                outcome = await outcome
             if isinstance(outcome, BaseException):
                 raise outcome
             return outcome
@@ -340,6 +343,38 @@ def test_entries_appended_during_the_model_call_remain_unsummarized(tmp_path, mo
         "tail",
         "arrived during summarization",
     ]
+
+
+def test_concurrent_summarization_runs_leave_a_consistent_state(tmp_path, monkeypatch):
+    async def responder(**kwargs):
+        await asyncio.sleep(0)
+        return _completion(f"Concurrent summary {kwargs['call_count']}")
+
+    harness = _install_harness(
+        tmp_path,
+        monkeypatch,
+        entries=[
+            ("user_message", "first"),
+            ("user_message", "second"),
+            ("user_message", "tail"),
+        ],
+        threshold=2,
+        tail_size=1,
+        responder=responder,
+    )
+
+    async def run_two():
+        return await asyncio.gather(
+            summarizer_mod.summarize_conversation(),
+            summarizer_mod.summarize_conversation(),
+        )
+
+    assert asyncio.run(run_two()) == [True, True]
+    assert len(harness.calls) == 2
+    state = harness.memory.load_summary_state()
+    assert state.summary_text in {"Concurrent summary 1", "Concurrent summary 2"}
+    assert state.last_index == 1
+    assert [entry.payload for entry in state.unsummarized_entries] == ["tail"]
 
 
 def test_huge_prior_last_index_means_no_entries_are_due(tmp_path, monkeypatch):
