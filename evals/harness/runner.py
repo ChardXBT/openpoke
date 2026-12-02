@@ -17,6 +17,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Optional
 
+from evals.harness.atomic_write import write_text_atomic
 from evals.harness.grade import answer_matches, extract_decision, grade, summarize
 from evals.harness.llm import Budget, BudgetExceeded, LLMClient, budget_for
 from evals.schema import Scenario, Setup, World
@@ -271,6 +272,9 @@ async def run(
                        "cost_usd": 0.0, "latency_s": 0.0}
             async with lock:
                 rows.append(row)
+                # Append rows incrementally for crash recovery. report.load_rows and
+                # results.assemble._rows raise JSONDecodeError on a corrupt nonblank final
+                # line rather than skipping it; trimming the partial line recovers prior rows.
                 with rows_path.open("a", encoding="utf-8") as fh:
                     fh.write(json.dumps(row, default=str) + "\n")
 
@@ -304,7 +308,7 @@ async def run(
         if stop.is_set():
             break
     summary = summarize(rows)
-    (out / "summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
+    write_text_atomic(out / "summary.json", json.dumps(summary, indent=2, default=str), encoding="utf-8")
     log(f"done in {time.time() - started:.0f}s, {len(rows)} rows, spent ${client.budget.spent():.4f} this run")
     for key, s in summary.items():
         log(f"{key:<60} n={s['n']:<4} acc={s['accuracy']:.3f} ci=({s['accuracy_ci'][0]:.2f},{s['accuracy_ci'][1]:.2f}) "
@@ -336,7 +340,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     families = {int(f) for f in args.families.split(",") if f.strip()} or None
     sizes = [int(s) for s in args.sizes.split(",") if s.strip()]
     (run_dir).mkdir(parents=True, exist_ok=True)
-    (run_dir / "config.json").write_text(json.dumps(vars(args), indent=2), encoding="utf-8")
+    write_text_atomic(run_dir / "config.json", json.dumps(vars(args), indent=2), encoding="utf-8")
     asyncio.run(run(setups, args.split, sizes, client, run_dir, reps=args.reps, concurrency=args.concurrency,
                     limit=args.limit, families=families, sample=args.sample))
     return 0

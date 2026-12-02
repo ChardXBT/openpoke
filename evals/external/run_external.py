@@ -46,6 +46,9 @@ async def run_external(setups, client, out: Path, concurrency: int = 10, limit: 
             row["source"] = source
             async with lock:
                 rows.append(row)
+                # Append rows incrementally for crash recovery. report.load_rows and
+                # results.assemble._rows raise JSONDecodeError on a corrupt nonblank final
+                # line rather than skipping it; trimming the partial line recovers prior rows.
                 with rows_path.open("a", encoding="utf-8") as fh:
                     fh.write(json.dumps(row, default=str) + "\n")
 
