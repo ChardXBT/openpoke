@@ -8,6 +8,7 @@ from pathlib import Path
 from evals.world.generate import build_world
 from evals.world.scenarios import build_scenarios
 from evals.harness.runner import make_setup
+from evals.harness.atomic_write import write_text_atomic
 out = {}
 for size in (30, 200, 1000, 5000, 20000):
     w = build_world(size, 2); sc = build_scenarios(w)[:6]
@@ -16,4 +17,4 @@ for size in (30, 200, 1000, 5000, 20000):
         chars = [setup.prepare(w, s, Path(os.environ["TEMP"])).prompt_chars for s in sc]
         out[f"{name}|{size}"] = round(statistics.fmean(chars) / 3.5)
         print(f"{name:<11} {size:>6}  ~{out[f'{name}|{size}']:>8,} tokens per call (first call, estimated)", flush=True)
-Path("evals/results/prompt_sizes.json").write_text(json.dumps(out, indent=2))
+write_text_atomic(Path("evals/results/prompt_sizes.json"), json.dumps(out, indent=2))

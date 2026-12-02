@@ -55,6 +55,9 @@ class _PartialWriter:
     def flush(self):
         self.handle.flush()
 
+    def close(self):
+        self.handle.close()
+
     def fileno(self):
         return self.handle.fileno()
 
