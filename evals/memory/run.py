@@ -21,6 +21,7 @@ from typing import Optional
 
 from evals.harness.llm import Budget, BudgetExceeded, LLMClient, budget_for
 from evals.harness.runner import MultiBudget
+from evals.memory.atomic_write import write_text_atomic
 from evals.memory.cases import CASES
 from evals.memory.cases_heldout import HELDOUT_CASES
 from server.services.profile.learn import apply_extraction, build_extraction_messages
@@ -196,8 +197,8 @@ async def run(models: list[str], variants: list[str], reps: int, max_usd: float,
         tasks += [one(client, v, c, r) for v in variants for c in (cases or CASES) for r in range(reps)]
     await asyncio.gather(*tasks)
     summary = summarize(rows)
-    (out / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
-    (out / "report.md").write_text(report(summary) + "\n", encoding="utf-8")
+    write_text_atomic(out / "summary.json", json.dumps(summary, indent=2))
+    write_text_atomic(out / "report.md", report(summary) + "\n")
     print(report(summary))
     return summary
 
