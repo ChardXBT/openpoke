@@ -1,12 +1,15 @@
+import asyncio
 from dataclasses import FrozenInstanceError
+from types import SimpleNamespace
 
 import pytest
 
+from server.services.conversation.summarization import summarizer
 from server.services.conversation.summarization.prompt_builder import (
     SummaryPrompt,
     build_summarization_prompt,
 )
-from server.services.conversation.summarization.state import LogEntry
+from server.services.conversation.summarization.state import LogEntry, SummaryState
 
 
 def _user_content(prompt: SummaryPrompt) -> str:
@@ -126,3 +129,50 @@ def test_build_summarization_prompt_preserves_large_payload():
     prompt = build_summarization_prompt("summary", [LogEntry(tag="agent_message", payload=payload, index=4)])
 
     assert f"[4] agent message: {payload}" in _user_content(prompt)
+
+
+def test_summarize_conversation_uses_prompt_builder_end_to_end(monkeypatch):
+    entries = [("user_message", "2026-11-20 14:00:00", "meet tomorrow at 9")]
+
+    class FakeConversationLog:
+        def iter_entries(self):
+            return iter(entries)
+
+    class FakeWorkingMemoryLog:
+        def __init__(self):
+            self.written_state = None
+
+        def load_summary_state(self):
+            return SummaryState.empty()
+
+        def write_summary_state(self, state):
+            self.written_state = state
+
+    working_memory = FakeWorkingMemoryLog()
+    settings = SimpleNamespace(
+        summarization_enabled=True,
+        conversation_summary_threshold=1,
+        conversation_summary_tail_size=0,
+        summarizer_model="test-model",
+        llm_api_key=None,
+    )
+    calls = []
+
+    async def fake_request_chat_completion(**kwargs):
+        calls.append(kwargs)
+        return {"choices": [{"message": {"content": "new summary"}}]}
+
+    monkeypatch.setattr(summarizer, "_resolve_conversation_log", lambda: FakeConversationLog())
+    monkeypatch.setattr(summarizer, "get_working_memory_log", lambda: working_memory)
+    monkeypatch.setattr(summarizer, "get_settings", lambda: settings)
+    monkeypatch.setattr(summarizer, "request_chat_completion", fake_request_chat_completion)
+
+    assert asyncio.run(summarizer.summarize_conversation()) is True
+
+    assert len(calls) == 1
+    content = calls[0]["messages"][0]["content"]
+    assert "[0] user message (2026-11-20 14:00:00): meet tomorrow at 9" in content
+    assert "chief-of-staff memory curator" in calls[0]["system"]
+    assert working_memory.written_state is not None
+    assert working_memory.written_state.summary_text == "new summary"
+    assert working_memory.written_state.last_index == 0
