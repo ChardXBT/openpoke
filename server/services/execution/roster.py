@@ -54,7 +54,7 @@ class AgentRoster:
         """Load agent names from roster.json."""
         if self._roster_path.exists():
             try:
-                with open(self._roster_path, 'r') as f:
+                with open(self._roster_path, 'r', encoding='utf-8') as f:
                     data = json.load(f)
                     if isinstance(data, list):
                         self._agents = [str(name) for name in data]
@@ -75,7 +75,7 @@ class AgentRoster:
                 self._roster_path.parent.mkdir(parents=True, exist_ok=True)
 
                 # Open file and acquire exclusive lock
-                with open(self._roster_path, 'w') as f:
+                with open(self._roster_path, 'w', encoding='utf-8') as f:
                     _lock_file(f)
                     try:
                         json.dump(self._agents, f, indent=2)
