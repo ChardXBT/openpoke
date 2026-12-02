@@ -2,11 +2,13 @@
 
 import asyncio
 import json
+from pathlib import Path
 
 import pytest
 
-from evals.caching.run import measure, summarize
+from evals.caching.run import main, measure, summarize
 from evals.harness.llm import Budget, LLMClient, Pricing, Price
+from tests.evals.atomic_write_simulation import install_partial_write_crash, temporary_files
 
 
 class _Pricing(Pricing):
@@ -86,3 +88,24 @@ def test_anthropic_prompt_total_includes_cached_and_created_tokens(tmp_path):
     client = LLMClient("m", Budget(1.0, tmp_path / "l.json"), pricing=_Pricing(), transport=transport)
     res = asyncio.run(client.complete("s", [], []))
     assert res.prompt_tokens == 200
+
+
+def test_caching_summary_json_round_trips_exact_baseline_bytes(tmp_path):
+    assert main(["--out", str(tmp_path)]) == 0
+
+    baseline_path = Path(__file__).resolve().parents[2] / "evals" / "caching" / "baseline" / "summary.json"
+    assert (tmp_path / "summary.json").read_bytes() == baseline_path.read_bytes()
+    assert temporary_files(tmp_path) == []
+
+
+def test_caching_summary_mid_write_crash_preserves_previous_file(tmp_path, monkeypatch):
+    target = tmp_path / "summary.json"
+    original = b'{"old": "summary"}\n'
+    target.write_bytes(original)
+    install_partial_write_crash(monkeypatch, target)
+
+    with pytest.raises(OSError, match="simulated crash during write"):
+        main(["--out", str(tmp_path)])
+
+    assert target.read_bytes() == original
+    assert temporary_files(tmp_path) == []
