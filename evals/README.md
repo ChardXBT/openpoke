@@ -16,6 +16,7 @@ schemas, a live model, Gmail stubbed, one isolated in-memory world copy per scen
 | `harness/runner.py` | Runs setups × sizes × scenarios; one JSONL row per decision |
 | `harness/grade.py` | Decision extraction, outcomes, bootstrap CIs, paired deltas |
 | `harness/report.py` | `summary.md` tables + charts |
+| `harness/prompt_sizes.py` | Offline first-call prompt-size estimator; regenerates `results/prompt_sizes.json` |
 | `results/` | Committed results, `JOURNAL.md` (every run and what changed), `heldout.sha256` |
 
 ## Run
@@ -43,7 +44,16 @@ python -m evals.caching.run --out evals/caching/current
 
 # frozen search + multi-turn-memory quality set (hash-checked, no keys)
 python -m evals.frozen.run --out evals/frozen/current
+
+# first-call prompt sizes by setup and roster size (no keys; writes the committed artifact)
+TEMP=/tmp/openpoke-prompt-sizes-temp python -m evals.harness.prompt_sizes
 ```
+
+`evals/results/prompt_sizes.json` is a current-code generated artifact, not a frozen
+historical result. When prompt construction, routing setup code, world generation, or the
+scenario sample changes its output, regenerate it with the command above and commit the
+changed artifact. The offline suite checks byte-for-byte reproduction in an isolated copy,
+so a mismatch is a stale artifact rather than an unexplained verification failure.
 
 Committed baselines: `evals/caching/baseline/summary.json` reports 1 miss then 3 hits
 (3,600 of 4,800 prompt tokens cached) for the fake stable-prefix workload;
