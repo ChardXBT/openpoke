@@ -286,7 +286,11 @@ class GmailPushService:
             if hasattr(store, "is_seen"):
                 return bool(store.is_seen(message_id))
             return message_id in store
-        except Exception:
+        except Exception as exc:
+            logger.warning(
+                "gmail push: could not read watcher seen state",
+                extra={"message_id": message_id, "error": str(exc)},
+            )
             return False
 
     def _mark_seen(self, message_id: str) -> None:

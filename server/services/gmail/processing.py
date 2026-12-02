@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import html
 import re
 from dataclasses import dataclass
@@ -202,10 +204,10 @@ class EmailTextCleaner:
                             data = body.get("data")
                             if isinstance(data, str):
                                 try:
-                                    import base64
-
                                     return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
-                                except Exception:
+                                except (binascii.Error, ValueError):
+                                    # Malformed or non-ASCII base64 in one MIME part is expected user data;
+                                    # other parts and fallbacks remain usable.
                                     continue
         return message.get("htmlBody")
 
@@ -216,10 +218,10 @@ class EmailTextCleaner:
                 data = body.get("data")
                 if isinstance(data, str):
                     try:
-                        import base64
-
                         return base64.urlsafe_b64decode(data).decode("utf-8", errors="replace")
-                    except Exception:
+                    except (binascii.Error, ValueError):
+                        # Malformed or non-ASCII base64 is expected user data;
+                        # the textBody fallback remains usable.
                         pass
         return message.get("textBody")
 

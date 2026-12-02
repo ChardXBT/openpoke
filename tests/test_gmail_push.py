@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import json
+import logging
 from datetime import datetime, timezone
 
 import pytest
@@ -127,6 +128,33 @@ def test_owned_reply_is_dispatched_and_marked_seen(tmp_path):
     assert service.store.last_history_id == 20
     assert "m1" in service.store.processed_ids and "m1" in seen
     assert gateway.history_calls == [("10", None)]
+
+
+def test_seen_store_read_failure_is_logged_and_falls_back_to_unseen(tmp_path, caplog):
+    class RaisingSeenStore:
+        def is_seen(self, message_id):
+            raise OSError("seen store unavailable")
+
+    reg = owned_registry(tmp_path)
+    gateway = FakeGateway()
+    gateway.pages = [{"history": [added("m1", "thr_1", history_id=20)], "historyId": "20"}]
+    gateway.messages["m1"] = api_message()
+    service, _, dispatched = make_service(tmp_path, gateway, registry=reg, seen=RaisingSeenStore())
+    service.store.set_history(10, ME)
+
+    with caplog.at_level(logging.WARNING, logger="openpoke.server"):
+        result = asyncio.run(service.handle_pubsub(envelope(20)))
+
+    assert result["status"] == "processed" and result["dispatched"] == 1
+    assert len(dispatched) == 1
+    matches = [
+        record for record in caplog.records
+        if record.name == "openpoke.server"
+        and record.message == "gmail push: could not read watcher seen state"
+        and getattr(record, "message_id", None) == "m1"
+        and getattr(record, "error", None) == "seen store unavailable"
+    ]
+    assert len(matches) == 1
 
 
 def test_duplicate_and_out_of_order_notifications_do_not_refetch(tmp_path):
