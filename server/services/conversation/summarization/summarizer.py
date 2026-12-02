@@ -37,11 +37,21 @@ async def _call_openrouter(prompt: SummaryPrompt, model: str, api_key: Optional[
                 system=prompt.system_prompt,
                 api_key=api_key,
             )
-            choices = response.get("choices") or []
-            if not choices:
+            if not isinstance(response, dict):
+                raise OpenRouterError("OpenRouter response malformed")
+            choices = response.get("choices")
+            if not isinstance(choices, list) or not choices:
                 raise OpenRouterError("OpenRouter response missing choices")
-            message = choices[0].get("message") or {}
-            content = (message.get("content") or "").strip()
+            choice = choices[0]
+            if not isinstance(choice, dict):
+                raise OpenRouterError("OpenRouter response malformed choice")
+            message = choice.get("message")
+            if not isinstance(message, dict):
+                raise OpenRouterError("OpenRouter response missing message")
+            raw_content = message.get("content")
+            if not isinstance(raw_content, str):
+                raise OpenRouterError("OpenRouter response missing content")
+            content = raw_content.strip()
             if content:
                 return content
             raise OpenRouterError("OpenRouter response missing content")
