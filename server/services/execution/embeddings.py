@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 from typing import Callable, Optional
 
+from ..atomic_write import write_text_atomic
 from ..tenancy import data_root, scoped_data_dir
 
 Embedder = Callable[[list[str]], list[list[float]]]
@@ -87,7 +88,7 @@ def cached_embeddings(texts: list[str], embedder: Embedder, directory: Optional[
             raise ValueError("embedder returned the wrong number of vectors")
         for text, vector in zip(batch, embedded):
             clean = [float(item) for item in vector]
-            paths[text].write_text(json.dumps(clean, separators=(",", ":")), encoding="utf-8")
+            write_text_atomic(paths[text], json.dumps(clean, separators=(",", ":")), encoding="utf-8")
             _MEMORY_CACHE[memory_keys[text]] = clean
             for position in misses[text]:
                 vectors[position] = clean
