@@ -20,9 +20,9 @@ def test_tenant_load_harness_small_run_isolated(tmp_path):
     assert result["operations_per_second"] > 0
 
 
-def test_tenant_load_harness_runs_directly_as_a_script(tmp_path):
+def _run_tenant_load_script(tmp_path):
     root = Path(__file__).resolve().parents[2]
-    completed = subprocess.run(
+    return subprocess.run(
         [
             sys.executable,
             "evals/tenant_load.py",
@@ -39,7 +39,29 @@ def test_tenant_load_harness_runs_directly_as_a_script(tmp_path):
         check=False,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="strict",
         timeout=30,
     )
+
+
+def test_tenant_load_harness_runs_directly_as_a_script(tmp_path):
+    completed = _run_tenant_load_script(tmp_path)
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout)["total_operations"] == 4
+
+
+def test_tenant_load_script_decodes_output_as_utf8_explicitly(monkeypatch, tmp_path):
+    captured_kwargs = {}
+
+    def fake_run(*args, **kwargs):
+        captured_kwargs.update(kwargs)
+        return subprocess.CompletedProcess(args[0], 0, stdout='{"total_operations": 4}', stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    completed = _run_tenant_load_script(tmp_path)
+
+    assert completed.returncode == 0
+    assert captured_kwargs["encoding"] == "utf-8"
+    assert captured_kwargs["errors"] == "strict"
