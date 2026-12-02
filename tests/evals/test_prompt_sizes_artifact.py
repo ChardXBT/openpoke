@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -31,8 +32,10 @@ def test_committed_prompt_sizes_artifact_reproduces_byte_for_byte(tmp_path):
     committed = ROOT / "evals" / "results" / "prompt_sizes.json"
     before = committed.read_bytes()
 
-    env = os.environ.copy()
-    env["TEMP"] = str(tmp_path / "temp")
+    env = {"TEMP": str(tmp_path / "temp")}
+    for key in ("PATH", "HOME", "SYSTEMROOT"):
+        if key in os.environ:
+            env[key] = os.environ[key]
     result = subprocess.run(
         [sys.executable, "-m", "evals.harness.prompt_sizes"],
         cwd=checkout,
@@ -44,5 +47,14 @@ def test_committed_prompt_sizes_artifact_reproduces_byte_for_byte(tmp_path):
 
     assert result.returncode == 0, result.stdout + result.stderr
     generated = checkout / "evals" / "results" / "prompt_sizes.json"
+    payload = json.loads(generated.read_text(encoding="utf-8"))
+    expected_keys = {
+        f"{setup}|{size}"
+        for setup in ("b0", "b1", "b2-lexical", "ours")
+        for size in (30, 200, 1000, 5000, 20000)
+    }
+    assert set(payload) == expected_keys
+    assert all(type(value) is int and value > 0 for value in payload.values())
+    assert payload["b0|20000"] > payload["b0|30"]
     assert generated.read_bytes() == before
     assert committed.read_bytes() == before
