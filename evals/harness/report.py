@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 from typing import Iterable, Optional
 
+from evals.harness.atomic_write import write_text_atomic
 from evals.harness.grade import paired_delta, summarize
 
 # Fixed colour per setup (validated categorical slots 1-4, then 5-7 for ablations).
@@ -245,8 +246,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     rows = load_rows(Path(r) for r in args.runs)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "summary.md").write_text(summary_markdown(rows), encoding="utf-8")
-    (out / "summary.json").write_text(json.dumps(summarize(rows), indent=2, default=str), encoding="utf-8")
+    write_text_atomic(out / "summary.md", summary_markdown(rows), encoding="utf-8")
+    write_text_atomic(out / "summary.json", json.dumps(summarize(rows), indent=2, default=str), encoding="utf-8")
     for path in charts(rows, out, args.model):
         print(path)
     print(out / "summary.md")

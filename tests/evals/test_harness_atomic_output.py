@@ -42,7 +42,9 @@ def _temporary_files(directory: Path) -> list[str]:
 
 def _install_partial_writer(monkeypatch, marker: bytes) -> None:
     text_marker = marker.decode("utf-8")
-    real_accessor_open = pathlib.Path._accessor.open
+    accessor = getattr(pathlib.Path, "_accessor", None)
+    real_accessor_open = accessor.open if accessor is not None else None
+    real_io_open = io.open
     real_fdopen = os.fdopen
 
     def is_write_mode(mode):
@@ -81,6 +83,12 @@ def _install_partial_writer(monkeypatch, marker: bytes) -> None:
             return PartialWriter(handle)
         return handle
 
+    def io_open(file, mode="r", *args, **kwargs):
+        handle = real_io_open(file, mode, *args, **kwargs)
+        if is_write_mode(mode):
+            return PartialWriter(handle)
+        return handle
+
     def fdopen(descriptor, *args, **kwargs):
         mode = args[0] if args else kwargs.get("mode", "r")
         handle = real_fdopen(descriptor, *args, **kwargs)
@@ -88,7 +96,9 @@ def _install_partial_writer(monkeypatch, marker: bytes) -> None:
             return PartialWriter(handle)
         return handle
 
-    monkeypatch.setattr(pathlib.Path._accessor, "open", accessor_open)
+    if accessor is not None:
+        monkeypatch.setattr(accessor, "open", accessor_open)
+    monkeypatch.setattr(io, "open", io_open)
     monkeypatch.setattr(os, "fdopen", fdopen)
 
 

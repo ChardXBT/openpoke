@@ -187,6 +187,9 @@ async def run(models: list[str], variants: list[str], reps: int, max_usd: float,
                        "rep": rep, "passed": False, "reasons": [f"error: {str(exc)[:300]}"], "cost_usd": 0.0,
                        "latency_s": 0.0}
             rows.append(row)
+            # Append rows incrementally for crash recovery. No in-repo reader consumes this
+            # file; line-oriented JSON readers raise JSONDecodeError on a corrupt partial
+            # final line rather than skipping it, so trim that line before manual analysis.
             with rows_path.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps(row) + "\n")
 
