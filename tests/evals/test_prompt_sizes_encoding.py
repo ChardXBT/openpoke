@@ -7,8 +7,10 @@ def test_write_prompt_sizes_uses_utf8_for_unicode(monkeypatch, tmp_path):
     monkeypatch.delenv("PYTHONIOENCODING", raising=False)
     monkeypatch.setattr(locale, "getpreferredencoding", lambda do_setlocale=True: "cp1252")
     real_write_text = Path.write_text
+    seen_encodings = []
 
     def windows_write_text(path, data, encoding=None, errors=None, newline=None):
+        seen_encodings.append(encoding)
         fallback = locale.getpreferredencoding(False)
         return real_write_text(path, data, encoding=encoding if encoding is not None else fallback,
                                errors=errors, newline=newline)
@@ -21,5 +23,6 @@ def test_write_prompt_sizes_uses_utf8_for_unicode(monkeypatch, tmp_path):
     path = tmp_path / "prompt_sizes.json"
     write_prompt_sizes(payload, path)
 
+    assert seen_encodings == ["utf-8"]
     assert json.loads(path.read_text(encoding="utf-8")) == payload
     assert path.read_bytes() == json.dumps(payload, indent=2).encode("utf-8")
