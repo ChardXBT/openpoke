@@ -55,7 +55,7 @@ class GmailSearchEmail(BaseModel):
     
     # Attachment information
     has_attachments: bool = False
-    attachment_count: int = 0
+    attachment_count: int = Field(default=0, ge=0)
     attachment_filenames: List[str] = Field(default_factory=list)
 
 
@@ -64,7 +64,7 @@ class EmailSearchToolResult(BaseModel):
 
     status: Literal["success", "error"]
     query: Optional[str] = None
-    result_count: Optional[int] = None
+    result_count: Optional[int] = Field(default=None, ge=0)
     next_page_token: Optional[str] = None
     messages: List[GmailSearchEmail] = Field(default_factory=list)
     error: Optional[str] = None
