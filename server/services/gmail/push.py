@@ -282,12 +282,9 @@ class GmailPushService:
         store = self._seen_store
         if store is None:
             return False
-        try:
-            if hasattr(store, "is_seen"):
-                return bool(store.is_seen(message_id))
-            return message_id in store
-        except Exception:
-            return False
+        if hasattr(store, "is_seen"):
+            return bool(store.is_seen(message_id))
+        return message_id in store
 
     def _mark_seen(self, message_id: str) -> None:
         store = self._seen_store
