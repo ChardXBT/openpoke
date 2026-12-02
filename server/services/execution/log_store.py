@@ -28,13 +28,13 @@ def _slugify(name: str) -> str:
 def _encode_payload(payload: str) -> str:
     """Encode payload for storage."""
     normalized = payload.replace("\r\n", "\n").replace("\r", "\n")
-    collapsed = normalized.replace("\n", "\\n")
-    return escape(collapsed, quote=False)
+    escaped = escape(normalized, quote=False).replace("\\", "&#92;")
+    return escaped.replace("\n", "\\n")
 
 
 def _decode_payload(payload: str) -> str:
     """Decode payload from storage."""
-    return unescape(payload).replace("\\n", "\n")
+    return unescape(payload.replace("\\n", "\n"))
 
 
 _ATTR_PATTERN = re.compile(r"(\w+)\s*=\s*\"([^\"]*)\"")
