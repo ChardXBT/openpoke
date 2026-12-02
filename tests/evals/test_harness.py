@@ -240,6 +240,77 @@ def test_run_writes_rows_and_summary(tmp_path):
     assert summary["ours|fake/model|6"]["clarify_recall"] == 1.0
 
 
+def _sampling_scenario(family: int, number: int) -> Scenario:
+    return Scenario(f"s-{family}-{number}", family, "dev", [], "do it", None, Gold("NEW"), False)
+
+
+def _uneven_family_scenarios() -> list[Scenario]:
+    scenarios = []
+    for family, count in [(1, 1), (2, 5), (3, 1), (4, 4)]:
+        scenarios.extend(_sampling_scenario(family, n) for n in range(count))
+    return scenarios
+
+
+def test_sample_covers_every_family_with_uneven_family_sizes():
+    scenarios = _uneven_family_scenarios()
+    positions = {scenario.id: i for i, scenario in enumerate(scenarios)}
+    for sample_size in (4, 5, 8):
+        picked = runner._sample_scenarios(scenarios, sample_size)
+        assert len(picked) == sample_size
+        assert {s.family for s in picked} == {1, 2, 3, 4}
+        assert len({s.id for s in picked}) == sample_size
+        assert [positions[s.id] for s in picked] == sorted(positions[s.id] for s in picked)
+        assert picked == runner._sample_scenarios(scenarios, sample_size)
+
+
+def test_sample_below_family_count_is_deterministic_evenly_spaced_subset():
+    scenarios = _uneven_family_scenarios()
+    positions = {scenario.id: i for i, scenario in enumerate(scenarios)}
+    expected_ids = {
+        1: ["s-1-0"],
+        2: ["s-1-0", "s-2-4"],
+        3: ["s-1-0", "s-2-2", "s-4-0"],
+    }
+    for sample_size in (1, 2, 3):
+        picked = runner._sample_scenarios(scenarios, sample_size)
+        assert [s.id for s in picked] == expected_ids[sample_size]
+        assert len({s.id for s in picked}) == sample_size
+        assert [positions[s.id] for s in picked] == sorted(positions[s.id] for s in picked)
+        assert picked == runner._sample_scenarios(scenarios, sample_size)
+
+
+def test_sample_empty_zero_negative_and_huge_input():
+    scenarios = _uneven_family_scenarios()
+    assert runner._sample_scenarios([], 3) == []
+    assert runner._sample_scenarios(scenarios, 0) == []
+    assert runner._sample_scenarios(scenarios, -2) == []
+    assert runner._sample_scenarios(scenarios, len(scenarios)) == scenarios
+    assert runner._sample_scenarios(scenarios, len(scenarios) + 20) == scenarios
+
+
+def test_heldout_seed2_sample_10_covers_all_ten_families():
+    from evals.world.generate import build_world
+    from evals.world.scenarios import build_scenarios
+
+    scenarios = build_scenarios(build_world(30, 2))
+    picked = runner._sample_scenarios(scenarios, 10)
+    assert len(scenarios) == 31
+    assert len(picked) == 10
+    assert {s.family for s in picked} == set(range(1, 11))
+
+
+def test_run_sample_uses_family_covering_selection(tmp_path):
+    scenarios = _uneven_family_scenarios()
+    client = FakeClient(lambda _system, _messages: {"content": "done"}, tmp=tmp_path)
+    out = tmp_path / "sampled-run"
+    asyncio.run(runner.run([B0Names()], "dev", [6], client, out, concurrency=2, sample=4,
+                           world_factory=make_world, scenario_factory=lambda _world: scenarios,
+                           log=lambda _m: None))
+    rows = [json.loads(line) for line in (out / "rows.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 4
+    assert {row["family"] for row in rows} == {1, 2, 3, 4}
+
+
 def test_answer_matches_needs_specific_facts():
     from evals.harness.grade import answer_matches
 
