@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from evals.harness.atomic_write import write_text_atomic
 from evals.harness.report import charts, summary_markdown
 
 RUNS = Path(__file__).resolve().parents[1] / "runs"
@@ -51,8 +52,8 @@ def write(name: str, rows: list[dict], chart_model: str | None = None) -> None:
         return
     out = RESULTS / name
     out.mkdir(parents=True, exist_ok=True)
-    (out / "rows.jsonl").write_text("\n".join(json.dumps(r, default=str) for r in rows) + "\n", encoding="utf-8")
-    (out / "summary.md").write_text(summary_markdown(rows), encoding="utf-8")
+    write_text_atomic(out / "rows.jsonl", "\n".join(json.dumps(r, default=str) for r in rows) + "\n")
+    write_text_atomic(out / "summary.md", summary_markdown(rows))
     charts(rows, out, chart_model)
     print(f"{name}: {len(rows)} rows -> {out}")
 
