@@ -1,9 +1,11 @@
 """The frozen quality eval stays frozen and reproduces its committed baseline."""
 
 import json
-from pathlib import Path
 
-from evals.frozen.run import ROOT, cases_hash, summarize
+import pytest
+
+from evals.frozen.run import ROOT, cases_hash, main, summarize
+from tests.evals.atomic_write_simulation import install_partial_write_crash, temporary_files
 
 BASELINE = ROOT / "baseline" / "summary.json"
 
@@ -22,9 +24,6 @@ def test_frozen_eval_reproduces_committed_baseline(tmp_path):
 
 
 def test_frozen_summary_json_round_trips_exact_baseline_bytes(tmp_path):
-    from evals.frozen.run import main
-    from tests.evals.atomic_write_simulation import temporary_files
-
     assert main(["--out", str(tmp_path)]) == 0
 
     written = (tmp_path / "summary.json").read_bytes()
@@ -34,11 +33,6 @@ def test_frozen_summary_json_round_trips_exact_baseline_bytes(tmp_path):
 
 
 def test_frozen_summary_mid_write_crash_preserves_previous_file(tmp_path, monkeypatch):
-    import pytest
-
-    from evals.frozen.run import main
-    from tests.evals.atomic_write_simulation import install_partial_write_crash, temporary_files
-
     target = tmp_path / "summary.json"
     original = b'{"old": "summary"}\n'
     target.write_bytes(original)
