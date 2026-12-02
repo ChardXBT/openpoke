@@ -672,7 +672,13 @@ def _conversational(ctx: _Ctx, index: int, case: tuple) -> Scenario:
 
 def _true_ambiguity(ctx: _Ctx, index: int, case: tuple) -> Scenario:
     first, second, message = case
-    assert ctx.agent(first).state == ctx.agent(second).state, case
+    first_state = ctx.agent(first).state
+    second_state = ctx.agent(second).state
+    if first_state != second_state:
+        raise ValueError(
+            f"true-ambiguity case requires the same state for {first!r} and {second!r}; "
+            f"got {first_state!r} and {second_state!r}: case={case!r}"
+        )
     history = _pair_history(ctx, first, second, set())
     note = (f"{_label(ctx, first)} and {_label(ctx, second)} surfaced back to back; "
             f"'{message}' fits either and is irreversible -> ask")
@@ -746,7 +752,13 @@ def _repeat_reference(ctx: _Ctx, index: int, case: tuple) -> Scenario:
     used: set[int] = set()
     at = ctx.at(key)
     # The other option must already exist when poke offers it.
-    assert ctx.at(other) < at - timedelta(minutes=7), case
+    other_at = ctx.at(other)
+    cutoff = at - timedelta(minutes=7)
+    if not other_at < cutoff:
+        raise ValueError(
+            f"repeat-reference case requires {other!r} to already exist before {iso(cutoff)}; "
+            f"last active at {iso(other_at)}: case={case!r}"
+        )
     clarify = [
         _turn("user", first_message, at - timedelta(minutes=6)),
         _turn("poke", question, at - timedelta(minutes=5, seconds=40)),
