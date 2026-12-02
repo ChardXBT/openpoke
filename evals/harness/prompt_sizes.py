@@ -10,8 +10,8 @@ from evals.world.scenarios import build_scenarios
 from evals.harness.runner import make_setup
 
 
-def write_prompt_sizes(out, path):
-    path.write_text(json.dumps(out, indent=2), encoding="utf-8")
+def write_prompt_sizes(text, path):
+    path.write_text(text, encoding="utf-8")
 
 
 def main():
@@ -23,7 +23,7 @@ def main():
             chars = [setup.prepare(w, s, Path(os.environ["TEMP"])).prompt_chars for s in sc]
             out[f"{name}|{size}"] = round(statistics.fmean(chars) / 3.5)
             print(f"{name:<11} {size:>6}  ~{out[f'{name}|{size}']:>8,} tokens per call (first call, estimated)", flush=True)
-    write_prompt_sizes(out, Path("evals/results/prompt_sizes.json"))
+    write_prompt_sizes(json.dumps(out, indent=2), Path("evals/results/prompt_sizes.json"))
 
 
 if __name__ == "__main__":
