@@ -33,7 +33,7 @@ def test_committed_prompt_sizes_artifact_reproduces_byte_for_byte(tmp_path):
     before = committed.read_bytes()
 
     env = {"TEMP": str(tmp_path / "temp")}
-    for key in ("PATH", "HOME", "SYSTEMROOT"):
+    for key in ("PATH", "SYSTEMROOT"):
         if key in os.environ:
             env[key] = os.environ[key]
     result = subprocess.run(
