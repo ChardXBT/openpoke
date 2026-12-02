@@ -16,7 +16,7 @@ BY_ID = {c["id"]: c for c in CASES}
 
 
 def _atomic_module():
-    from evals.memory import atomic_write
+    from evals.harness import atomic_write
 
     return atomic_write
 

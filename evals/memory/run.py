@@ -21,7 +21,7 @@ from typing import Optional
 
 from evals.harness.llm import Budget, BudgetExceeded, LLMClient, budget_for
 from evals.harness.runner import MultiBudget
-from evals.memory.atomic_write import write_text_atomic
+from evals.harness.atomic_write import write_text_atomic
 from evals.memory.cases import CASES
 from evals.memory.cases_heldout import HELDOUT_CASES
 from server.services.profile.learn import apply_extraction, build_extraction_messages
