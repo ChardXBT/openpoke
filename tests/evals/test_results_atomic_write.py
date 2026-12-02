@@ -218,13 +218,14 @@ def _read_iterations(path: Path) -> set[int]:
     return {json.loads(line)["iteration"] for line in lines}
 
 
-def test_results_write_concurrent_reader_never_sees_partial_rows(tmp_path, monkeypatch):
+def test_results_write_concurrent_readers_never_see_partial_rows(tmp_path, monkeypatch):
     out = _use_fast_output(tmp_path, monkeypatch)
     padding = "x" * 500
     assemble.write("cell", _rows(iteration=0, padding=padding))
     state = _ChunkedWriteState()
     _install_chunked_writer(monkeypatch, state)
     errors: list[BaseException] = []
+    stop_reading = threading.Event()
 
     def writer():
         try:
@@ -232,16 +233,32 @@ def test_results_write_concurrent_reader_never_sees_partial_rows(tmp_path, monke
         except BaseException as exc:  # pragma: no cover - failure reporting
             errors.append(exc)
 
-    thread = threading.Thread(target=writer)
-    thread.start()
+    def reader():
+        while not stop_reading.is_set():
+            try:
+                if _read_iterations(out / "rows.jsonl") not in ({0}, {1}):
+                    raise ValueError("mixed row generations")
+            except BaseException as exc:  # pragma: no cover - failure reporting
+                errors.append(exc)
+                return
+
+    write_thread = threading.Thread(target=writer)
+    read_threads = [threading.Thread(target=reader) for _ in range(3)]
+    for thread in read_threads:
+        thread.start()
+    write_thread.start()
     try:
         assert state.partial_written.wait(3), "writer never reached a partial write"
         assert _read_iterations(out / "rows.jsonl") == {0}
     finally:
         state.allow_rest.set()
-        thread.join(timeout=5)
+        write_thread.join(timeout=5)
+        stop_reading.set()
+        for thread in read_threads:
+            thread.join(timeout=5)
 
-    assert not thread.is_alive()
+    assert not write_thread.is_alive()
+    assert all(not thread.is_alive() for thread in read_threads)
     assert errors == []
     assert _read_iterations(out / "rows.jsonl") == {1}
     assert _temporary_files(out) == []
