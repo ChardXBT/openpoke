@@ -87,7 +87,10 @@ class ExecutionAgentRuntime:
                 messages.append(assistant_entry)
 
                 if not parsed_tool_calls:
-                    final_response = assistant_entry["content"] or "No action required."
+                    final_text = assistant_entry["content"]
+                    if not final_text.strip():
+                        raise RuntimeError("LLM response malformed: empty assistant content")
+                    final_response = final_text
                     break
 
                 for tool_call in parsed_tool_calls:

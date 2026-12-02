@@ -29,10 +29,11 @@ def extract_assistant_message(response: Any) -> Dict[str, Any]:
     if not isinstance(message, dict):
         raise OpenRouterError("LLM response malformed: message must be an object")
     tool_calls = message.get("tool_calls")
-    if tool_calls is not None and (
-        not isinstance(tool_calls, list) or any(not isinstance(tool_call, dict) for tool_call in tool_calls)
-    ):
-        raise OpenRouterError("LLM response malformed: tool_calls must be a list of objects or null")
+    if tool_calls is not None:
+        if not isinstance(tool_calls, list) or any(not isinstance(tool_call, dict) for tool_call in tool_calls):
+            raise OpenRouterError("LLM response malformed: tool_calls must be a list of objects or null")
+        if any(not isinstance(tool_call.get("function"), dict) for tool_call in tool_calls):
+            raise OpenRouterError("LLM response malformed: tool_call function must be an object")
     content = message.get("content")
     if content is not None and not isinstance(content, str):
         raise OpenRouterError("LLM response malformed: content must be a string or null")

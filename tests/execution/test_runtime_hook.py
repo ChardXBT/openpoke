@@ -147,6 +147,8 @@ MALFORMED_RESPONSES = [
     pytest.param({"choices": [{"message": {"content": {}}}]}, id="object-content"),
     pytest.param({"choices": [{"message": {"content": "", "tool_calls": "raw text"}}]}, id="scalar-tool-calls"),
     pytest.param({"choices": [{"message": {"content": "", "tool_calls": [None]}}]}, id="null-tool-call"),
+    pytest.param({"choices": [{"message": {"content": "", "tool_calls": [{}]}}]}, id="missing-tool-function"),
+    pytest.param({"choices": [{"message": {"content": "", "tool_calls": [{"function": None}]}}]}, id="null-tool-function"),
 ]
 
 
@@ -163,4 +165,23 @@ def test_malformed_model_response_fails_closed(env, malformed_response):
     assert not result.success
     assert result.error.startswith("LLM response malformed")
     assert result.response == f"Failed to complete task: {result.error}"
+    assert reg.get(reg.find("Email to Alice").id).state == "failed"
+
+
+@pytest.mark.parametrize("content", ["", "   "])
+def test_empty_assistant_content_fails_closed(env, content):
+    reg, runtime_mod, settings, monkeypatch = env
+    monkeypatch.setattr(runtime_mod, "get_settings", lambda: settings("reference"))
+    monkeypatch.setattr(
+        runtime_mod,
+        "request_chat_completion",
+        _scripted([{"choices": [{"message": {"content": content}}]}]),
+    )
+    monkeypatch.setattr(runtime_mod.loops, "_default_trigger_lookup", lambda name: False)
+
+    rt = runtime_mod.ExecutionAgentRuntime("Email to Alice")
+    result = asyncio.run(rt.execute("Draft the email"))
+
+    assert not result.success
+    assert result.error == "LLM response malformed: empty assistant content"
     assert reg.get(reg.find("Email to Alice").id).state == "failed"

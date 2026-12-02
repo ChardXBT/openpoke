@@ -223,7 +223,7 @@ class InteractionAgentRuntime:
                 raise RuntimeError("Reached tool iteration limit without final response")
 
         if not summary.user_messages and not summary.last_assistant_text:
-            logger.warning("Interaction loop exited without assistant content")
+            raise RuntimeError("LLM response malformed: empty assistant content")
 
         return summary
 

@@ -167,11 +167,10 @@ async def _run_email_search(
             assistant_entry["tool_calls"] = tool_calls
         messages.append(assistant_entry)
         
-        # Handle case where LLM doesn't make tool calls
+        # The completion tool is the only valid way to finish; a bare text or empty
+        # assistant turn otherwise looks exactly like a successful zero-result search.
         if not tool_calls:
-            logger.info(f"[EMAIL_SEARCH] LLM completed search - no more queries needed")
-            selected_ids = []
-            break
+            raise RuntimeError("LLM response malformed: search ended without return_search_results")
         
         # Execute tool calls and process responses
         tool_responses, completed_ids = await _execute_tool_calls(

@@ -178,6 +178,8 @@ def test_extraction_strips_a_copied_kind_suffix(profile):
         {"choices": [{"message": {"content": {}}}]},
         {"choices": [{"message": {"content": "", "tool_calls": "raw text"}}]},
         {"choices": [{"message": {"content": "", "tool_calls": [None]}}]},
+        {"choices": [{"message": {"content": "", "tool_calls": [{}]}}]},
+        {"choices": [{"message": {"content": "", "tool_calls": [{"function": None}]}}]},
     ],
 )
 def test_learning_malformed_model_response_shapes_write_nothing(profile, malformed_response):
