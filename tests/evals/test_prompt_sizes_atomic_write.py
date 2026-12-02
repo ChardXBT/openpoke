@@ -1,8 +1,7 @@
-import builtins
-import io
 import json
 import os
 import runpy
+import statistics
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -35,7 +34,7 @@ def _expected_output_bytes():
     for size in (30, 200, 1000, 5000, 20000):
         for name in ("b0", "b1", "b2-lexical", "ours"):
             chars = [350 + len(name) * 35 + scenario * 7 for scenario in range(6)]
-            expected[f"{name}|{size}"] = round(sum(chars) / len(chars) / 3.5)
+            expected[f"{name}|{size}"] = round(statistics.fmean(chars) / 3.5)
     return json.dumps(expected, indent=2).encode("utf-8")
 
 
@@ -70,7 +69,7 @@ class _PartialWriter:
 
 
 def _install_partial_writer(monkeypatch):
-    real_open = builtins.open
+    real_open = open
     real_fdopen = os.fdopen
 
     def partial_open(file, mode="r", *args, **kwargs):
@@ -85,8 +84,6 @@ def _install_partial_writer(monkeypatch):
             return _PartialWriter(handle)
         return handle
 
-    monkeypatch.setattr(builtins, "open", partial_open)
-    monkeypatch.setattr(io, "open", partial_open)
     monkeypatch.setattr(Path._accessor, "open", partial_open)
     monkeypatch.setattr(os, "fdopen", partial_fdopen)
 
@@ -126,4 +123,5 @@ def test_prompt_sizes_failed_write_leaves_no_temp_files(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="simulated crash during write"):
         _run_prompt_sizes(monkeypatch, tmp_path)
 
+    assert not (results / "prompt_sizes.json").exists()
     assert _temporary_files(results) == []
