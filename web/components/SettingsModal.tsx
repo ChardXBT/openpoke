@@ -5,21 +5,70 @@ export type Settings = {
   timezone: string;
 };
 
+type StorageOperation = 'read' | 'mutation';
+
+function isExpectedLocalStorageError(error: unknown, operation: StorageOperation): error is DOMException {
+  if (!(error instanceof DOMException)) return false;
+  if (error.name === 'SecurityError') return true;
+  return operation === 'mutation' && error.name === 'QuotaExceededError';
+}
+
+function warnStorageFallback(context: string, keys: string[], error: DOMException) {
+  console.warn(`[settings] ${context} failed for ${keys.join(', ')}; continuing without persisted state`, error);
+}
+
+function readStorageItem(key: string): string {
+  try {
+    return localStorage.getItem(key) || '';
+  } catch (error) {
+    if (!isExpectedLocalStorageError(error, 'read')) throw error;
+    // Privacy settings can block storage reads; every caller already treats an empty value as its fallback.
+    return '';
+  }
+}
+
+function persistStorageItems(entries: [string, string][], context: string) {
+  const failedKeys: string[] = [];
+  let firstError: DOMException | null = null;
+  for (const [key, value] of entries) {
+    try {
+      localStorage.setItem(key, value);
+    } catch (error) {
+      if (!isExpectedLocalStorageError(error, 'mutation')) throw error;
+      failedKeys.push(key);
+      firstError = firstError ?? error;
+    }
+  }
+  if (firstError) warnStorageFallback(context, failedKeys, firstError);
+}
+
+function removeStorageItems(keys: string[], context: string) {
+  const failedKeys: string[] = [];
+  let firstError: DOMException | null = null;
+  for (const key of keys) {
+    try {
+      localStorage.removeItem(key);
+    } catch (error) {
+      if (!isExpectedLocalStorageError(error, 'mutation')) throw error;
+      failedKeys.push(key);
+      firstError = firstError ?? error;
+    }
+  }
+  if (firstError) warnStorageFallback(context, failedKeys, firstError);
+}
+
 export function useSettings() {
   const [settings, setSettings] = useState<Settings>({ timezone: '' });
 
   useEffect(() => {
-    try {
-      const timezone = localStorage.getItem('user_timezone') || '';
-      setSettings({ timezone });
-    } catch {}
+    // A blocked read is safe here because an empty timezone keeps the existing auto-detection fallback.
+    const timezone = readStorageItem('user_timezone');
+    setSettings({ timezone });
   }, []);
 
   const persist = useCallback((s: Settings) => {
     setSettings(s);
-    try {
-      localStorage.setItem('user_timezone', s.timezone);
-    } catch {}
+    persistStorageItems([['user_timezone', s.timezone]], 'write user timezone');
   }, []);
 
   return { settings, setSettings: persist } as const;
@@ -121,55 +170,42 @@ export default function SettingsModal({
 
   const readStoredUserId = useCallback(() => {
     if (typeof window === 'undefined') return '';
-    try {
-      return localStorage.getItem('openpoke_user_id') || '';
-    } catch {
-      return '';
-    }
+    return readStorageItem('openpoke_user_id');
   }, []);
 
   const ensureUserId = useCallback(() => {
     if (typeof window === 'undefined') {
       return `web-${Math.random().toString(36).slice(2)}`;
     }
-    try {
-      const existing = localStorage.getItem('openpoke_user_id');
-      if (existing) return existing;
-      const cryptoObj = (globalThis as { crypto?: Crypto }).crypto;
-      const randomPart =
-        cryptoObj && typeof cryptoObj.randomUUID === 'function'
-          ? cryptoObj.randomUUID().replace(/-/g, '')
-          : Math.random().toString(36).slice(2);
-      const generated = `web-${randomPart}`;
-      localStorage.setItem('openpoke_user_id', generated);
-      return generated;
-    } catch {
-      return `web-${Math.random().toString(36).slice(2)}`;
-    }
+    const existing = readStorageItem('openpoke_user_id');
+    if (existing) return existing;
+    const cryptoObj = (globalThis as { crypto?: Crypto }).crypto;
+    const randomPart =
+      cryptoObj && typeof cryptoObj.randomUUID === 'function'
+        ? cryptoObj.randomUUID().replace(/-/g, '')
+        : Math.random().toString(36).slice(2);
+    const generated = `web-${randomPart}`;
+    persistStorageItems([['openpoke_user_id', generated]], 'persist generated user id');
+    return generated;
   }, []);
 
   const readStoredConnectionRequestId = useCallback(() => {
     if (gmailConnId) return gmailConnId;
     if (typeof window === 'undefined') return '';
-    try {
-      return localStorage.getItem('gmail_connection_request_id') || '';
-    } catch {
-      return '';
-    }
+    return readStorageItem('gmail_connection_request_id');
   }, [gmailConnId]);
 
   useEffect(() => {
-    try {
-      const savedConnected = localStorage.getItem('gmail_connected') === 'true';
-      const savedConnId = localStorage.getItem('gmail_connection_request_id') || '';
-      const savedEmail = localStorage.getItem('gmail_email') || '';
-      setGmailConnected(savedConnected);
-      setGmailConnId(savedConnId);
-      setGmailEmail(savedEmail);
-      if (savedConnected && savedEmail) {
-        setGmailStatusMessage(`Connected as ${savedEmail}`);
-      }
-    } catch {}
+    // A blocked read is safe here because the modal starts disconnected and can only use newly entered connection state.
+    const savedConnected = readStorageItem('gmail_connected') === 'true';
+    const savedConnId = readStorageItem('gmail_connection_request_id');
+    const savedEmail = readStorageItem('gmail_email');
+    setGmailConnected(savedConnected);
+    setGmailConnId(savedConnId);
+    setGmailEmail(savedEmail);
+    if (savedConnected && savedEmail) {
+      setGmailStatusMessage(`Connected as ${savedEmail}`);
+    }
   }, []);
 
   const gmailProfileDetails = useMemo(() => {
@@ -210,9 +246,10 @@ export default function SettingsModal({
       const connId = data?.connection_request_id || '';
       if (connId) {
         setGmailConnId(connId);
-        try {
-          localStorage.setItem('gmail_connection_request_id', connId);
-        } catch {}
+        persistStorageItems(
+          [['gmail_connection_request_id', connId]],
+          'persist Gmail connection request id',
+        );
       }
       setGmailConnected(false);
       setGmailEmail('');
@@ -279,22 +316,18 @@ export default function SettingsModal({
         const sourceNote = source === 'fetched' ? 'Verified moments ago.' : source === 'cache' ? 'Loaded from cache.' : '';
         const message = email ? `Connected as ${email}` : 'Gmail connected.';
         setGmailStatusMessage(sourceNote ? `${message} ${sourceNote}` : message);
-        try {
-          localStorage.setItem('gmail_connected', 'true');
-          if (email) localStorage.setItem('gmail_email', email);
-          if (typeof data?.user_id === 'string' && data.user_id) {
-            localStorage.setItem('openpoke_user_id', data.user_id);
-          }
-        } catch {}
+        const entries: [string, string][] = [['gmail_connected', 'true']];
+        if (email) entries.push(['gmail_email', email]);
+        if (typeof data?.user_id === 'string' && data.user_id) {
+          entries.push(['openpoke_user_id', data.user_id]);
+        }
+        persistStorageItems(entries, 'cache connected Gmail state');
       } else {
         const statusText = typeof data?.status === 'string' && data.status && data.status !== 'UNKNOWN'
           ? `Status: ${data.status}`
           : 'Not connected yet.';
         setGmailStatusMessage(statusText);
-        try {
-          localStorage.removeItem('gmail_connected');
-          localStorage.removeItem('gmail_email');
-        } catch {}
+        removeStorageItems(['gmail_connected', 'gmail_email'], 'clear stale Gmail connection cache');
       }
     } catch (e: any) {
       setGmailConnected(false);
@@ -335,12 +368,10 @@ export default function SettingsModal({
       setGmailProfile(null);
       setGmailConnId('');
       setGmailStatusMessage('Gmail disconnected.');
-      try {
-        localStorage.removeItem('gmail_connected');
-        localStorage.removeItem('gmail_email');
-        localStorage.removeItem('gmail_connection_request_id');
-        localStorage.removeItem('openpoke_user_id');
-      } catch {}
+      removeStorageItems(
+        ['gmail_connected', 'gmail_email', 'gmail_connection_request_id', 'openpoke_user_id'],
+        'localStorage cleanup during Gmail disconnect',
+      );
     } catch (e: any) {
       setGmailStatusMessage(e?.message || 'Failed to disconnect Gmail');
     } finally {
