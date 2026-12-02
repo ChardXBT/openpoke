@@ -5,13 +5,23 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+_SOURCE_SUFFIXES = {".py", ".md"}
+_EXTRA_FILES = {Path("evals/setups/upstream/tools.json")}
+_EXCLUDED_DIRS = {"__pycache__", "data", "results", "runs"}
 
 
 def _copy_harness_sources(destination: Path) -> None:
-    ignore = shutil.ignore_patterns("__pycache__", "*.pyc", "results")
-    shutil.copytree(ROOT / "evals", destination / "evals", ignore=ignore)
-    shutil.copytree(ROOT / "server", destination / "server", ignore=ignore)
-    (destination / "evals" / "results").mkdir()
+    for tree in ("evals", "server"):
+        for source in (ROOT / tree).rglob("*"):
+            relative = source.relative_to(ROOT)
+            if source.is_dir() or any(part in _EXCLUDED_DIRS for part in relative.parts):
+                continue
+            if source.suffix not in _SOURCE_SUFFIXES and relative not in _EXTRA_FILES:
+                continue
+            target = destination / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+    (destination / "evals" / "results").mkdir(exist_ok=True)
 
 
 def test_committed_prompt_sizes_artifact_reproduces_byte_for_byte(tmp_path):
