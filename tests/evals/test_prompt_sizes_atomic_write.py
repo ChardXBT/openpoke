@@ -1,3 +1,5 @@
+import builtins
+import io
 import json
 import os
 import runpy
@@ -69,7 +71,7 @@ class _PartialWriter:
 
 
 def _install_partial_writer(monkeypatch):
-    real_open = open
+    real_open = builtins.open
     real_fdopen = os.fdopen
 
     def partial_open(file, mode="r", *args, **kwargs):
@@ -80,11 +82,16 @@ def _install_partial_writer(monkeypatch):
 
     def partial_fdopen(descriptor, mode="r", *args, **kwargs):
         handle = real_fdopen(descriptor, mode, *args, **kwargs)
+        if isinstance(handle, _PartialWriter):
+            return handle
         if any(flag in mode for flag in ("w", "a", "+")):
             return _PartialWriter(handle)
         return handle
 
-    monkeypatch.setattr(Path._accessor, "open", partial_open)
+    monkeypatch.setattr(builtins, "open", partial_open)
+    monkeypatch.setattr(io, "open", partial_open)
+    if getattr(Path, "_accessor", None) is not None:
+        monkeypatch.setattr(Path._accessor, "open", partial_open)
     monkeypatch.setattr(os, "fdopen", partial_fdopen)
 
 
