@@ -9,6 +9,7 @@ import ts from 'typescript';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const ownerAuthPath = path.join(__dirname, '../../../lib/ownerAuth.ts');
+const jsonBodyPath = path.join(__dirname, '../../../lib/jsonBody.ts');
 
 function loadTsModule(sourcePath, requireForModule) {
   const source = fs.readFileSync(sourcePath, 'utf8');
@@ -28,9 +29,11 @@ function loadTsModule(sourcePath, requireForModule) {
 
 function loadRoute(routeName) {
   const ownerAuth = loadTsModule(ownerAuthPath, (id) => require(id));
+  const jsonBody = loadTsModule(jsonBodyPath, (id) => require(id));
   const routePath = path.join(__dirname, routeName, 'route.ts');
   return loadTsModule(routePath, (id) => {
     if (id === '@/lib/ownerAuth') return ownerAuth;
+    if (id === '@/lib/jsonBody') return jsonBody;
     return require(id);
   });
 }
