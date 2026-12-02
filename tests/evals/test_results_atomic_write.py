@@ -160,16 +160,14 @@ def _install_chunked_writer(monkeypatch, state: _ChunkedWriteState) -> None:
             self.descriptor = descriptor
 
         def write(self, text):
-            encoded_done = 0
-
             def write_once(part):
-                nonlocal encoded_done
-                data = part.encode("utf-8")
-                encoded_done += real_write(self.descriptor, data)
+                data = memoryview(part.encode("utf-8"))
+                while len(data):
+                    written = real_write(self.descriptor, data)
+                    data = data[written:]
                 return len(part)
 
-            result = split_write(text, write_once)
-            return result
+            return split_write(text, write_once)
 
         def flush(self):
             pass
@@ -254,7 +252,9 @@ def test_results_write_retries_replace_permission_error(tmp_path, monkeypatch):
 
     out = _use_fast_output(tmp_path, monkeypatch)
     real_replace = atomic_write.os.replace
+    real_fsync = atomic_write.os.fsync
     attempts = 0
+    fsyncs = 0
     sleeps: list[float] = []
 
     def flaky_replace(source, destination):
@@ -266,14 +266,21 @@ def test_results_write_retries_replace_permission_error(tmp_path, monkeypatch):
             raise PermissionError("reader still has the file open")
         return real_replace(source, destination)
 
+    def spy_fsync(descriptor):
+        nonlocal fsyncs
+        fsyncs += 1
+        return real_fsync(descriptor)
+
     monkeypatch.setattr(atomic_write.os, "replace", flaky_replace)
+    monkeypatch.setattr(atomic_write.os, "fsync", spy_fsync)
     monkeypatch.setattr(atomic_write.time, "sleep", lambda seconds: sleeps.append(seconds))
 
     assemble.write("cell", _rows())
 
     assert attempts == 3
     assert len(sleeps) == 2
-    assert all(seconds > 0 for seconds in sleeps)
+    assert sleeps[1] > sleeps[0]
+    assert fsyncs == 2
     assert _read_iterations(out / "rows.jsonl") == {0}
     assert _temporary_files(out) == []
 
