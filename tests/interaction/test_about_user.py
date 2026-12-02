@@ -154,3 +154,39 @@ def test_extraction_strips_a_copied_kind_suffix(profile):
                         "retire": ["gym (routine)"]})
     assert learn.apply_extraction(profile, reply) == 2
     assert [(f.subject, f.value) for f in profile.current()] == [("home city", "Toronto")]
+
+
+@pytest.mark.parametrize(
+    "malformed_response",
+    [
+        None,
+        [],
+        "raw text",
+        {},
+        {"choices": None},
+        {"choices": []},
+        {"choices": "raw text"},
+        {"choices": [None]},
+        {"choices": [{"message": None}]},
+        {"choices": [{"message": "raw text"}]},
+        {"choices": [{"message": {}}]},
+        {"choices": [{"message": {"content": None}}]},
+        {"choices": [{"message": {"tool_calls": []}}]},
+        {"choices": [{"message": {"content": 42}}]},
+        {"choices": [{"message": {"content": True}}]},
+        {"choices": [{"message": {"content": []}}]},
+        {"choices": [{"message": {"content": {}}}]},
+        {"choices": [{"message": {"content": "", "tool_calls": "raw text"}}]},
+        {"choices": [{"message": {"content": "", "tool_calls": [None]}}]},
+        {"choices": [{"message": {"content": "", "tool_calls": [{}]}}]},
+        {"choices": [{"message": {"content": "", "tool_calls": [{"function": None}]}}]},
+    ],
+)
+def test_learning_malformed_model_response_shapes_write_nothing(profile, malformed_response):
+    from server.services.profile import learn
+
+    async def fake_completion(**kwargs):
+        return malformed_response
+
+    assert asyncio.run(learn.learn_from_message("my mom is Linda", "user", complete=fake_completion)) == 0
+    assert profile.current() == []

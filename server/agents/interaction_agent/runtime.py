@@ -14,7 +14,7 @@ from ...services.execution.resolver import EventMeta
 from ...services.profile.learn import last_poke_reply, learn_from_message
 from ...config import get_settings
 from ...services.conversation import get_conversation_log, get_working_memory_log
-from ...openrouter_client import request_chat_completion
+from ...openrouter_client import extract_assistant_message, request_chat_completion
 from ...logging_config import logger
 
 
@@ -223,7 +223,7 @@ class InteractionAgentRuntime:
                 raise RuntimeError("Reached tool iteration limit without final response")
 
         if not summary.user_messages and not summary.last_assistant_text:
-            logger.warning("Interaction loop exited without assistant content")
+            raise RuntimeError("LLM response malformed: empty assistant content")
 
         return summary
 
@@ -305,14 +305,10 @@ class InteractionAgentRuntime:
         )
 
     # Extract the assistant's message from the OpenRouter API response structure
-    def _extract_assistant_message(self, response: Dict[str, Any]) -> Dict[str, Any]:
+    def _extract_assistant_message(self, response: Any) -> Dict[str, Any]:
         """Return the assistant message from the raw response payload."""
 
-        choice = (response.get("choices") or [{}])[0]
-        message = choice.get("message")
-        if not isinstance(message, dict):
-            raise RuntimeError("LLM response did not include an assistant message")
-        return message
+        return extract_assistant_message(response)
 
     # Convert raw LLM tool calls into structured _ToolCall objects with validation
     def _parse_tool_calls(self, raw_tool_calls: List[Dict[str, Any]]) -> List[_ToolCall]:
@@ -320,7 +316,10 @@ class InteractionAgentRuntime:
 
         parsed: List[_ToolCall] = []
         for raw in raw_tool_calls:
-            function_block = raw.get("function") or {}
+            function_block = raw.get("function")
+            if not isinstance(function_block, dict):
+                logger.warning("Skipping tool call without function object", extra={"tool": raw})
+                continue
             name = function_block.get("name")
             if not isinstance(name, str) or not name:
                 logger.warning("Skipping tool call without name", extra={"tool": raw})
