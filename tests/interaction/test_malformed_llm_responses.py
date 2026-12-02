@@ -18,6 +18,8 @@ MALFORMED_RESPONSES = [
     pytest.param({"choices": [{"message": None}]}, id="null-message"),
     pytest.param({"choices": [{"message": "raw text"}]}, id="scalar-message"),
     pytest.param({"choices": [{"message": {}}]}, id="empty-message"),
+    pytest.param({"choices": [{"message": {"content": None}}]}, id="null-content-without-tool-calls"),
+    pytest.param({"choices": [{"message": {"tool_calls": []}}]}, id="empty-tool-calls-without-content"),
     pytest.param({"choices": [{"message": {"content": 42}}]}, id="numeric-content"),
     pytest.param({"choices": [{"message": {"content": True}}]}, id="boolean-content"),
     pytest.param({"choices": [{"message": {"content": []}}]}, id="list-content"),
@@ -66,7 +68,7 @@ def test_null_content_is_accepted_when_tool_calls_are_present(routing, monkeypat
                 }
             ]
         },
-        {"choices": [{"message": {"content": None}}]},
+        {"choices": [{"message": {"content": ""}}]},
     ])
 
     async def fake_completion(**kwargs):

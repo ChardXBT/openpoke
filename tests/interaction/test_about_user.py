@@ -170,6 +170,8 @@ def test_extraction_strips_a_copied_kind_suffix(profile):
         {"choices": [{"message": None}]},
         {"choices": [{"message": "raw text"}]},
         {"choices": [{"message": {}}]},
+        {"choices": [{"message": {"content": None}}]},
+        {"choices": [{"message": {"tool_calls": []}}]},
         {"choices": [{"message": {"content": 42}}]},
         {"choices": [{"message": {"content": True}}]},
         {"choices": [{"message": {"content": []}}]},
