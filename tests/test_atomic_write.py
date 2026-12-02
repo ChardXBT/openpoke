@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import threading
@@ -12,10 +13,12 @@ def _atomic_module():
     return atomic_write
 
 
-def _install_partial_writer(monkeypatch, module) -> None:
+def _install_partial_writer(monkeypatch) -> None:
+    """Make either the direct or atomic writer fail after a partial write."""
+    real_io_open = io.open
     real_write = os.write
 
-    class PartialWriter:
+    class PartialFDWriter:
         def __init__(self, descriptor):
             self.descriptor = descriptor
 
@@ -36,11 +39,35 @@ def _install_partial_writer(monkeypatch, module) -> None:
             os.close(self.descriptor)
             return False
 
-    monkeypatch.setattr(
-        module.os,
-        "fdopen",
-        lambda descriptor, *args, **kwargs: PartialWriter(descriptor),
-    )
+    class PartialIOWriter:
+        def __init__(self, file, mode="r", *args, **kwargs):
+            self.handle = real_io_open(file, mode, *args, **kwargs)
+
+        def write(self, text):
+            self.handle.write(text[:9])
+            self.handle.flush()
+            raise OSError("simulated crash during write")
+
+        def flush(self):
+            self.handle.flush()
+
+        def fileno(self):
+            return self.handle.fileno()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            self.handle.close()
+            return False
+
+    def partial_io_open(file, mode="r", *args, **kwargs):
+        if any(flag in mode for flag in ("w", "a", "+")):
+            return PartialIOWriter(file, mode, *args, **kwargs)
+        return real_io_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(os, "fdopen", lambda descriptor, *args, **kwargs: PartialFDWriter(descriptor))
+    monkeypatch.setattr(io, "open", partial_io_open)
 
 
 def _temporary_files(directory: Path) -> list[str]:
@@ -52,7 +79,7 @@ def test_atomic_write_failure_preserves_old_file_and_cleans_temp(tmp_path, monke
     target = tmp_path / "state.json"
     original = b'{"old": true}'
     target.write_bytes(original)
-    _install_partial_writer(monkeypatch, atomic_write)
+    _install_partial_writer(monkeypatch)
 
     with pytest.raises(OSError, match="simulated crash during write"):
         atomic_write.write_text_atomic(target, '{"new": true}')
@@ -180,11 +207,10 @@ def test_atomic_write_raises_after_replace_retries_and_cleans_temp(tmp_path, mon
 def test_demo_mailbox_mid_write_crash_preserves_previous_file(tmp_path, monkeypatch):
     from server.services.gmail.demo_mailbox import DemoMailbox
 
-    atomic_write = _atomic_module()
     path = tmp_path / "box.json"
     box = DemoMailbox(path)
     original = path.read_bytes()
-    _install_partial_writer(monkeypatch, atomic_write)
+    _install_partial_writer(monkeypatch)
 
     with pytest.raises(OSError, match="simulated crash during write"):
         box.inject("Alice <alice@example.test>", "atomicity", "new state")
@@ -207,12 +233,11 @@ def test_demo_mailbox_write_round_trips_and_preserves_json_format(tmp_path):
 def test_seen_store_mid_write_crash_preserves_previous_file(tmp_path, monkeypatch):
     from server.services.gmail.seen_store import GmailSeenStore
 
-    atomic_write = _atomic_module()
     path = tmp_path / "seen.json"
     original = b'["old-message"]'
     path.write_bytes(original)
     store = GmailSeenStore(path)
-    _install_partial_writer(monkeypatch, atomic_write)
+    _install_partial_writer(monkeypatch)
 
     store.mark_seen(["new-message"])
 
