@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import threading
 from collections import Counter
+
+import pytest
 
 from evals.schema import Gold, Scenario, Turn, World, WorldAgent
 
@@ -239,3 +244,166 @@ def test_b2_cards_carry_state_topic_and_archived_like_b1(tmp_path):
                      state="done", state_note="", refs=[], archived=True)
     card = _format_card(old, "2026-11-20T15:00:00Z")
     assert "archived, done: Collect documents for the Japan visa" in card
+
+
+def test_atomic_json_write_failure_preserves_old_file_and_cleans_temp(tmp_path, monkeypatch):
+    import evals.setups.b2_common as b2_module
+
+    target = tmp_path / "vector.json"
+    original = b"[0.0,1.0]"
+    target.write_bytes(original)
+
+    def partial_dump(payload, handle, **kwargs):
+        handle.write("[9.0")
+        raise OSError("simulated crash during write")
+
+    monkeypatch.setattr(b2_module.json, "dump", partial_dump)
+
+    with pytest.raises(OSError, match="simulated crash"):
+        b2_module._write_json_atomic(target, [9.0, 10.0])
+
+    assert target.read_bytes() == original
+    assert [path.name for path in tmp_path.iterdir()] == [target.name]
+
+
+def test_embedding_cache_write_round_trips_byte_compatibly(tmp_path, monkeypatch):
+    import evals.setups.b2_common as b2_module
+    from evals.setups.b2_common import B2Common
+
+    cache_dir = tmp_path / "embedding-cache"
+    monkeypatch.setattr(b2_module, "_EMBEDDING_CACHE_DIR", cache_dir)
+    text = "café schedule — "
+    vector = [0.0, -1.5, 1e300, 2.0]
+    setup = B2Common(embeddings=True, embedder=lambda texts: [vector for _ in texts])
+
+    assert setup._embeddings_for([text]) == [vector]
+
+    digest = hashlib.sha256(f"{b2_module._EMBEDDING_MODEL}\0{text}".encode("utf-8")).hexdigest()
+    cache_file = cache_dir / f"{digest}.json"
+    assert cache_file.read_bytes() == json.dumps(vector, separators=(",", ":")).encode("utf-8")
+
+    def fail_if_called(texts):
+        raise AssertionError("cache round-trip did not satisfy the second read")
+
+    setup.embedder = fail_if_called
+    assert setup._embeddings_for([text]) == [vector]
+
+
+def test_corrupt_embedding_cache_is_treated_as_a_miss_and_rewritten(tmp_path, monkeypatch):
+    import evals.setups.b2_common as b2_module
+    from evals.setups.b2_common import B2Common
+
+    cache_dir = tmp_path / "embedding-cache"
+    monkeypatch.setattr(b2_module, "_EMBEDDING_CACHE_DIR", cache_dir)
+    cache_dir.mkdir()
+    text = "corrupt cache input"
+    digest = hashlib.sha256(f"{b2_module._EMBEDDING_MODEL}\0{text}".encode("utf-8")).hexdigest()
+    cache_file = cache_dir / f"{digest}.json"
+    cache_file.write_text("{not json", encoding="utf-8")
+    calls = 0
+
+    def fake_embedder(texts: list[str]) -> list[list[float]]:
+        nonlocal calls
+        calls += 1
+        return [[3.0, -0.0] for _ in texts]
+
+    setup = B2Common(embeddings=True, embedder=fake_embedder)
+
+    assert setup._embeddings_for([text]) == [[3.0, -0.0]]
+    assert calls == 1
+    assert json.loads(cache_file.read_text(encoding="utf-8")) == [3.0, -0.0]
+
+
+def test_atomic_json_write_retries_replace_permission_error(tmp_path, monkeypatch):
+    import evals.setups.b2_common as b2_module
+
+    target = tmp_path / "vector.json"
+    target.write_bytes(b"[0.0]")
+    real_replace = b2_module.os.replace
+    real_fsync = b2_module.os.fsync
+    attempts = 0
+    sleeps = []
+    fsyncs = []
+
+    def flaky_replace(source, destination):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise PermissionError("reader still has the file open")
+        return real_replace(source, destination)
+
+    def spy_fsync(descriptor):
+        fsyncs.append(descriptor)
+        return real_fsync(descriptor)
+
+    monkeypatch.setattr(b2_module.os, "replace", flaky_replace)
+    monkeypatch.setattr(b2_module.os, "fsync", spy_fsync)
+    monkeypatch.setattr(b2_module.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    b2_module._write_json_atomic(target, [1.0])
+
+    assert attempts == 3
+    assert len(sleeps) == 2
+    assert len(fsyncs) == 1
+    assert json.loads(target.read_text(encoding="utf-8")) == [1.0]
+
+
+def test_atomic_json_write_raises_after_replace_retries_and_cleans_temp(tmp_path, monkeypatch):
+    import evals.setups.b2_common as b2_module
+
+    target = tmp_path / "vector.json"
+    original = b"[0.0]"
+    target.write_bytes(original)
+    attempts = 0
+
+    def locked_replace(source, destination):
+        nonlocal attempts
+        attempts += 1
+        raise PermissionError("reader still has the file open")
+
+    monkeypatch.setattr(b2_module.os, "replace", locked_replace)
+    monkeypatch.setattr(b2_module.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(PermissionError, match="reader still has the file open"):
+        b2_module._write_json_atomic(target, [1.0])
+
+    assert attempts == 5
+    assert target.read_bytes() == original
+    assert [path.name for path in tmp_path.iterdir()] == [target.name]
+
+
+def test_atomic_json_write_concurrent_readers_never_see_partial_file(tmp_path):
+    import evals.setups.b2_common as b2_module
+
+    target = tmp_path / "vector.json"
+    width = 2000
+    b2_module._write_json_atomic(target, [0.0] * width)
+    errors: list[BaseException] = []
+    stop = threading.Event()
+
+    def writer() -> None:
+        try:
+            for iteration in range(1, 31):
+                b2_module._write_json_atomic(target, [float(iteration)] * width)
+        except BaseException as exc:  # pragma: no cover - failure is asserted below
+            errors.append(exc)
+        finally:
+            stop.set()
+
+    def reader() -> None:
+        while not stop.is_set():
+            try:
+                value = json.loads(target.read_text(encoding="utf-8"))
+                if len(value) != width or len(set(value)) != 1:
+                    errors.append(AssertionError("reader saw a partial vector"))
+            except BaseException as exc:  # pragma: no cover - failure is asserted below
+                errors.append(exc)
+
+    threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert errors == []
