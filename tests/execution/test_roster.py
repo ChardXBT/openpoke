@@ -34,6 +34,7 @@ assert reloaded.get_agents() == ["existing \u00e9", "new \U0001f363 agent"], rel
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
     )
 
     assert result.returncode == 0, result.stderr
