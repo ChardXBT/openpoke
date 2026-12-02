@@ -15,6 +15,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from ..atomic_write import write_text_atomic
 from ..tenancy import current_namespace, data_root, multi_tenant_enabled, scoped_data_dir
 from typing import Any, Optional
 
@@ -64,8 +65,7 @@ class DemoMailbox:
 
     # ------------------------------------------------------------------ storage
     def _save(self) -> None:
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(json.dumps(self._state, indent=1), encoding="utf-8")
+        write_text_atomic(self._path, json.dumps(self._state, indent=1))
 
     def _next(self, prefix: str) -> str:
         self._state["seq"] = int(self._state.get("seq", 1000)) + 1

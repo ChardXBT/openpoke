@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Deque, Iterable, List, Optional, Set
 
 from ...logging_config import logger
+from ..atomic_write import write_text_atomic
 from ..tenancy import current_namespace, data_root, multi_tenant_enabled, scoped_data_dir
 
 
@@ -107,9 +108,8 @@ class GmailSeenStore:
 
     def _persist_locked(self) -> None:
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
             payload = list(self._entries)
-            self._path.write_text(json.dumps(payload), encoding="utf-8")
+            write_text_atomic(self._path, json.dumps(payload))
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning(
                 "Failed to persist Gmail seen-store",
