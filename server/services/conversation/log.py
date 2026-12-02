@@ -28,12 +28,12 @@ class TranscriptFormatter(Protocol):
 
 def _encode_payload(payload: str) -> str:
     normalized = payload.replace("\r\n", "\n").replace("\r", "\n")
-    collapsed = normalized.replace("\n", "\\n")
-    return escape(collapsed, quote=False)
+    escaped = escape(normalized, quote=False).replace("\\", "&#92;")
+    return escaped.replace("\n", "\\n")
 
 
 def _decode_payload(payload: str) -> str:
-    return unescape(payload).replace("\\n", "\n")
+    return unescape(payload.replace("\\n", "\n"))
 
 
 def _default_formatter(tag: str, timestamp: str, payload: str) -> str:
