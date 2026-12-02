@@ -69,23 +69,21 @@ def _format_log_entries(entries: List[LogEntry]) -> str:
         label = entry.tag.replace("_", " ")
         payload = entry.payload.strip()
         index = entry.index if entry.index >= 0 else "?"
+        timestamp = f" ({entry.timestamp})" if entry.timestamp else ""
         if payload:
-            lines.append(f"[{index}] {label}: {payload}")
+            lines.append(f"[{index}] {label}{timestamp}: {payload}")
         else:
-            lines.append(f"[{index}] {label}: (empty)")
+            lines.append(f"[{index}] {label}{timestamp}: (empty)")
     return "\n".join(lines) if lines else "(no new logs)"
 
 
 def build_summarization_prompt(previous_summary: str, entries: List[LogEntry]) -> SummaryPrompt:
-    content = dedent(
-        f"""
-        Existing memory summary:
-        {_format_existing_summary(previous_summary)}
-
-        New conversation logs to merge:
-        {_format_log_entries(entries)}
-        """
-    ).strip()
+    content = (
+        "Existing memory summary:\n"
+        f"{_format_existing_summary(previous_summary)}\n\n"
+        "New conversation logs to merge:\n"
+        f"{_format_log_entries(entries)}"
+    )
 
     messages = [{"role": "user", "content": content}]
     return SummaryPrompt(system_prompt=_SYSTEM_PROMPT, messages=messages)
