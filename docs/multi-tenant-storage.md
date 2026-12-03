@@ -36,11 +36,12 @@ The following singleton storage factories are tenant-aware caches keyed by rando
 - conversation and working-memory logs;
 - demo mailbox state;
 - execution-agent logs, legacy roster and timezone preference;
-- Gmail seen-message state (`gmail_seen.json`).
+- Gmail seen-message state (`gmail_seen.json`);
+- optional agent-search embedding vectors (`embeddings/`, including an explicitly configured cache directory).
 
 Numeric agent ids and trigger ids remain local to a tenant database. They are not global handles and must never be exposed across tenant boundaries.
 
-Gmail account activation is scoped by tenant namespace. Without a tenant context there is no active Gmail account, so execution code fails closed instead of using whichever account connected last. Execution batching and per-agent locks are also keyed by tenant namespace, so same-named agents in concurrent tenants do not share a result batch or serialize through one global lock.
+Gmail account activation is scoped by tenant namespace. Without a tenant context there is no active Gmail account, so execution code fails closed instead of using whichever account connected last. Execution batching and per-agent locks are also keyed by tenant namespace, so same-named agents in concurrent tenants do not share a result batch or serialize through one global lock. Important-email watcher instances are keyed the same way when one is invoked explicitly, and conversation summarization workers are keyed by tenant so a background pass keeps the context that scheduled it.
 
 When the flag is on, `TenantWorkerManager` scans the active tenant registry and starts one trigger scheduler plus one important-email watcher per tenant. Each service is constructed and started inside that tenant's context; asyncio copies the context into its worker tasks, so polls, reminder executions and Gmail dispatches keep using the correct namespace. Workers have per-tenant locks and in-flight state. Retiring a tenant cancels only its workers, and a failing tenant worker retries independently instead of stopping other tenants. No real Gmail, OAuth, hosted deployment or model call is added by this runner.
 
@@ -55,6 +56,6 @@ When the flag is on, `TenantWorkerManager` scans the active tenant registry and 
 
 ## Local verification
 
-Offline tests cover missing/malformed ids, unicode/separator/space-containing opaque ids, wrong tenants, concurrent profile access, contact/reference and cross-tenant search isolation, tenant-local numeric ids, reminder isolation, conversation memory isolation, demo mail and Gmail seen-state isolation, Gmail active-account isolation, corrupt registries, concurrent provisioning, execution batching/locks, a tenant literally named `default`, and id reuse after retirement.
+Offline tests cover missing/malformed ids, unicode/separator/space-containing opaque ids, wrong tenants, concurrent profile access, contact/reference and cross-tenant search isolation, tenant-local numeric ids, reminder isolation, conversation memory isolation, demo mail and Gmail seen-state isolation, Gmail active-account isolation, embedding-cache isolation, corrupt registries, concurrent provisioning, execution batching/locks, a tenant literally named `default`, and id reuse after retirement.
 
 `python evals/tenant_load.py` runs a local filesystem/SQLite load harness with no hosted deploy, network service, model key or real mail. It writes profile memory, contacts, reminders and Gmail seen state; reports throughput; and fails if any tenant observes foreign memory/mail or incomplete local state.
