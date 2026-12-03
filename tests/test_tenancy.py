@@ -401,7 +401,6 @@ def test_tenant_named_default_uses_a_tenant_namespace_not_legacy_files(tmp_path)
 def test_embedding_cache_is_tenant_scoped(tmp_path, monkeypatch):
     enable(tmp_path)
     monkeypatch.setenv("OPENPOKE_EMBEDDING_CACHE_DIR", str(tmp_path / "shared-vectors"))
-    monkeypatch.setattr("server.services.execution.embeddings._MEMORY_CACHE", {})
     alice_namespace = provision_tenant("alice")
     bob_namespace = provision_tenant("bob")
     from server.services.execution.embeddings import cache_dir, cached_embeddings
@@ -422,8 +421,10 @@ def test_embedding_cache_is_tenant_scoped(tmp_path, monkeypatch):
         cached_embeddings(["shared private card"], fake_embedder)
 
     assert alice_dir != bob_dir
-    assert len(list(alice_dir.glob("*.json"))) == 1
-    assert len(list(bob_dir.glob("*.json"))) == 1
+    assert (alice_dir / "embeddings.sqlite3").is_file()
+    assert (bob_dir / "embeddings.sqlite3").is_file()
+    assert not list(alice_dir.glob("*.json"))
+    assert not list(bob_dir.glob("*.json"))
     assert len(calls) == 2
 
 
