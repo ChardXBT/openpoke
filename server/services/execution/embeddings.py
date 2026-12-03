@@ -19,6 +19,8 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+from ..tenancy import data_root, scoped_data_dir
+
 Embedder = Callable[[list[str]], list[list[float]]]
 MODEL = "text-embedding-3-small"
 _CLIENT = None
@@ -32,8 +34,8 @@ _VECTOR_BATCH = 512
 def cache_dir() -> Path:
     override = (os.getenv("OPENPOKE_EMBEDDING_CACHE_DIR") or "").strip()
     if override:
-        return Path(override)
-    return Path(__file__).resolve().parents[2] / "data" / "embeddings"
+        return scoped_data_dir(Path(override))
+    return scoped_data_dir(data_root()) / "embeddings"
 
 
 def digest_for(text: str) -> str:
