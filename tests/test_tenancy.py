@@ -260,12 +260,14 @@ def test_api_middleware_requires_valid_tenant_and_scopes_requests(tmp_path):
     enable(tmp_path)
     from fastapi.testclient import TestClient
     from server.app import app
+    auth = {"Authorization": "Bearer offline-test-owner-token"}
     with TestClient(app) as client:
-        assert client.get("/api/v1/meta/timezone").status_code == 400
-        assert client.get("/api/v1/meta/timezone", headers={"X-Openpoke-Tenant": "bad\x00tenant"}).status_code == 400
-        assert client.post("/api/v1/meta/timezone", headers={"X-Openpoke-Tenant": "alice"}, json={"timezone": "America/Toronto"}).status_code == 200
-        assert client.get("/api/v1/meta/timezone", headers={"X-Openpoke-Tenant": "alice"}).json()["timezone"] == "America/Toronto"
-        assert client.get("/api/v1/meta/timezone", headers={"X-Openpoke-Tenant": "bob"}).json()["timezone"] == "UTC"
+        assert client.get("/api/v1/meta/timezone", headers={"X-Openpoke-Tenant": "alice"}).status_code == 401
+        assert client.get("/api/v1/meta/timezone", headers=auth).status_code == 400
+        assert client.get("/api/v1/meta/timezone", headers={**auth, "X-Openpoke-Tenant": "bad\x00tenant"}).status_code == 400
+        assert client.post("/api/v1/meta/timezone", headers={**auth, "X-Openpoke-Tenant": "alice"}, json={"timezone": "America/Toronto"}).status_code == 200
+        assert client.get("/api/v1/meta/timezone", headers={**auth, "X-Openpoke-Tenant": "alice"}).json()["timezone"] == "America/Toronto"
+        assert client.get("/api/v1/meta/timezone", headers={**auth, "X-Openpoke-Tenant": "bob"}).json()["timezone"] == "UTC"
         assert client.get("/api/v1/health").status_code == 200
 
 
@@ -321,7 +323,7 @@ def test_execution_batches_and_agent_locks_are_tenant_scoped(tmp_path, monkeypat
     from server.agents.execution_agent.batch_manager import ExecutionBatchManager, ExecutionResult, _get_agent_lock
 
     async def run():
-        manager = ExecutionBatchManager()
+        manager = ExecutionBatchManager(coalesce_seconds=0)
         sent = []
 
         async def dispatch(payload):
@@ -329,10 +331,10 @@ def test_execution_batches_and_agent_locks_are_tenant_scoped(tmp_path, monkeypat
 
         monkeypatch.setattr(manager, "_dispatch_to_interaction_agent", dispatch)
         with tenant_context("alice"):
-            alice_batch = await manager._register_pending_execution("shared-agent", "alice work", "alice-request")
+            alice_batch = await manager._register_pending_execution("shared-agent", "alice work", "alice-request", "shared-turn")
             alice_lock = _get_agent_lock("shared-agent")
         with tenant_context("bob"):
-            bob_batch = await manager._register_pending_execution("shared-agent", "bob work", "bob-request")
+            bob_batch = await manager._register_pending_execution("shared-agent", "bob work", "bob-request", "shared-turn")
             bob_lock = _get_agent_lock("shared-agent")
         assert alice_batch != bob_batch
         assert alice_lock is not bob_lock
@@ -341,10 +343,53 @@ def test_execution_batches_and_agent_locks_are_tenant_scoped(tmp_path, monkeypat
             await manager._complete_execution(alice_batch, ExecutionResult("shared-agent", True, "alpha done"), "shared-agent")
         with tenant_context("bob"):
             await manager._complete_execution(bob_batch, ExecutionResult("shared-agent", True, "beta done"), "shared-agent")
+        await asyncio.sleep(0.01)
         return sent
 
     sent = asyncio.run(run())
-    assert sent == ["[SUCCESS] shared-agent: alpha done", "[SUCCESS] shared-agent: beta done"]
+    assert sorted(sent) == ["[SUCCESS] shared-agent: alpha done", "[SUCCESS] shared-agent: beta done"]
+
+
+def test_importance_watcher_instances_are_tenant_scoped(tmp_path, monkeypatch):
+    enable(tmp_path)
+    provision_tenant("alice")
+    provision_tenant("bob")
+    import server.services.gmail.importance_watcher as watcher_module
+
+    monkeypatch.setattr(watcher_module, "_watcher_instance", None, raising=False)
+    monkeypatch.setattr(watcher_module, "_tenant_watchers", {}, raising=False)
+    with tenant_context("alice"):
+        alice_watcher = watcher_module.get_important_email_watcher()
+    with tenant_context("bob"):
+        bob_watcher = watcher_module.get_important_email_watcher()
+    assert alice_watcher is not bob_watcher
+    assert alice_watcher._seen_store is not bob_watcher._seen_store
+
+
+def test_summarization_workers_keep_their_own_tenant_context(tmp_path, monkeypatch):
+    enable(tmp_path)
+    alice_namespace = provision_tenant("alice")
+    bob_namespace = provision_tenant("bob")
+    from server.services.conversation.summarization import scheduler
+
+    calls = []
+
+    async def fake_summarize():
+        calls.append(current_namespace())
+
+    monkeypatch.setattr(scheduler, "summarize_conversation", fake_summarize)
+    monkeypatch.setattr(scheduler, "_pending", set())
+    monkeypatch.setattr(scheduler, "_running", set())
+
+    async def run():
+        with tenant_context("alice"):
+            scheduler.schedule_summarization()
+        with tenant_context("bob"):
+            scheduler.schedule_summarization()
+        await asyncio.sleep(0.1)
+
+    asyncio.run(run())
+    assert set(calls) == {alice_namespace, bob_namespace}
 
 
 def test_tenant_named_default_uses_a_tenant_namespace_not_legacy_files(tmp_path):
@@ -354,6 +399,35 @@ def test_tenant_named_default_uses_a_tenant_namespace_not_legacy_files(tmp_path)
         get_profile_store().remember("fact", "private", "tenant default only")
         assert (scoped_data_dir(tmp_path) / "profile.db").exists()
     assert not (tmp_path / "profile.db").exists()
+
+
+def test_embedding_cache_is_tenant_scoped(tmp_path, monkeypatch):
+    enable(tmp_path)
+    monkeypatch.setenv("OPENPOKE_EMBEDDING_CACHE_DIR", str(tmp_path / "shared-vectors"))
+    monkeypatch.setattr("server.services.execution.embeddings._MEMORY_CACHE", {})
+    alice_namespace = provision_tenant("alice")
+    bob_namespace = provision_tenant("bob")
+    from server.services.execution.embeddings import cache_dir, cached_embeddings
+
+    calls = []
+
+    def fake_embedder(texts):
+        calls.append(list(texts))
+        return [[1.0, 0.0] for _ in texts]
+
+    with tenant_context("alice"):
+        alice_dir = cache_dir()
+        assert alice_dir == tmp_path / "shared-vectors" / "tenants" / alice_namespace
+        cached_embeddings(["shared private card"], fake_embedder)
+    with tenant_context("bob"):
+        bob_dir = cache_dir()
+        assert bob_dir == tmp_path / "shared-vectors" / "tenants" / bob_namespace
+        cached_embeddings(["shared private card"], fake_embedder)
+
+    assert alice_dir != bob_dir
+    assert len(list(alice_dir.glob("*.json"))) == 1
+    assert len(list(bob_dir.glob("*.json"))) == 1
+    assert len(calls) == 2
 
 
 def test_corrupt_tenant_registry_fails_closed(tmp_path):
@@ -396,6 +470,19 @@ def test_registry_active_retired_overlap_fails_closed(tmp_path):
     )
     with pytest.raises(TenantError):
         provision_tenant("alice")
+
+
+def test_registry_reused_namespace_fails_closed(tmp_path):
+    enable(tmp_path)
+    registry = tmp_path / "tenants" / "registry.json"
+    registry.parent.mkdir(parents=True)
+    namespace = "0123456789abcdef0123456789abcdef"
+    registry.write_text(
+        json.dumps({"active": {"alice": namespace, "bob": namespace}, "retired": {}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(TenantError):
+        tenant_context("alice").__enter__()
 
 
 def test_concurrent_provisioning_of_same_tenant_returns_one_namespace(tmp_path):
