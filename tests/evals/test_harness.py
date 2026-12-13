@@ -443,3 +443,44 @@ def test_code_digest_ignores_line_endings_and_reporting(tmp_path):
     assert runner.code_digest(tmp_path) == before
     (tmp_path / "evals/schema.py").write_bytes(b"x = 2\n")
     assert runner.code_digest(tmp_path) != before
+
+
+@pytest.mark.parametrize("sample", [0, -1])
+def test_run_rejects_nonpositive_sample_before_touching_heldout_ledger(
+    sample, tmp_path, monkeypatch
+):
+    scenarios = _uneven_family_scenarios()
+    client = FakeClient(lambda _system, _messages: {"content": "done"}, tmp=tmp_path)
+    ledger = tmp_path / "frozen" / "runs.jsonl"
+    out = tmp_path / "invalid-run"
+    monkeypatch.setattr(runner, "HELDOUT2_RUNS", ledger)
+    # A fresh synthetic cell: isolate argument validation from the independent freeze checks.
+    monkeypatch.setattr(runner, "heldout2_check", lambda *_args: None)
+
+    with pytest.raises(ValueError, match="sample size must be positive"):
+        asyncio.run(runner.run(
+            [B0Names()], "heldout2", [6], client, out, sample=sample,
+            world_factory=make_world, scenario_factory=lambda _world: scenarios,
+            log=lambda _m: None,
+        ))
+
+    assert not ledger.exists()
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("sample", ["0", "-1"])
+def test_cli_rejects_nonpositive_sample_before_initializing_client(
+    sample, tmp_path, monkeypatch, capsys
+):
+    out = tmp_path / "invalid-cli"
+
+    def fake_budget(*_args, **_kwargs):
+        pytest.fail("Invalid CLI input must not initialize a model budget")
+
+    monkeypatch.setattr(runner, "budget_for", fake_budget)
+    with pytest.raises(SystemExit) as caught:
+        runner.main(["--sample", sample, "--out", str(out)])
+
+    assert caught.value.code == 2
+    assert "--sample must be positive" in capsys.readouterr().err
+    assert not out.exists()

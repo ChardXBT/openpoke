@@ -268,6 +268,8 @@ async def run(
     scenario_factory: Optional[Callable[[World], list[Scenario]]] = None,
     log: Callable[[str], None] = print,
 ) -> Path:
+    if sample is not None and sample <= 0:
+        raise ValueError("sample size must be positive")
     if world_factory is None or scenario_factory is None:
         from evals.world.generate import build_world
         from evals.world.scenarios import build_scenarios
@@ -358,6 +360,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--max-tokens", type=int, default=1024)
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
+    if args.sample is not None and args.sample <= 0:
+        parser.error("--sample must be positive")
 
     run_dir = Path(args.out)
     budget = MultiBudget([budget_for(args.model), Budget(args.max_usd, run_dir / "ledger.json")])
