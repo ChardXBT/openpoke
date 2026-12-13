@@ -9,10 +9,16 @@ def test_roster_utf8_round_trip_with_non_utf8_platform_default(tmp_path):
     script = r'''
 import json
 import sys
+import warnings
 from pathlib import Path
 
 from server.services.execution.roster import AgentRoster
 
+# Detect an implicit encoding even where the platform default is UTF-8,
+# and even though json.dump escapes non-ASCII content on write.
+warnings.filterwarnings(
+    "error", category=EncodingWarning, module=r"^server\.services\.execution\.roster$"
+)
 path = Path(sys.argv[1])
 path.write_bytes(json.dumps(["existing \u00e9"], ensure_ascii=False).encode("utf-8"))
 
@@ -29,10 +35,12 @@ assert reloaded.get_agents() == ["existing \u00e9", "new \U0001f363 agent"], rel
     env.pop("PYTHONIOENCODING", None)
 
     result = subprocess.run(
-        [sys.executable, "-X", "utf8=0", "-c", script, str(roster_path)],
+        [sys.executable, "-X", "utf8=0", "-X", "warn_default_encoding",
+         "-c", script, str(roster_path)],
         cwd=Path(__file__).resolve().parents[2],
         env=env,
         capture_output=True,
+        timeout=30,
         text=True,
         encoding="utf-8",
     )
