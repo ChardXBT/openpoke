@@ -99,7 +99,8 @@ class WorkingMemoryLog:
     def load_summary_state(self) -> SummaryState:
         with self._lock:
             try:
-                lines = self._path.read_text(encoding="utf-8").splitlines()
+                # Text mode normalizes CRLF; other Unicode separators belong to the payload.
+                lines = self._path.read_text(encoding="utf-8").split("\n")
             except FileNotFoundError:
                 return SummaryState.empty()
             except Exception as exc:  # pragma: no cover - defensive

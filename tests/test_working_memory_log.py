@@ -472,3 +472,34 @@ def test_factory_returns_isolated_instances_per_tenant(tmp_path, monkeypatch):
     assert "bob memory" not in alice_file.read_text(encoding="utf-8")
     assert "bob memory" in bob_file.read_text(encoding="utf-8")
     assert "alice memory" not in bob_file.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("separator", ["\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+def test_non_newline_separators_survive_append_and_snapshot_rewrite(memory_log, separator):
+    payload = f"first{separator}second\nthird" + r"\new"
+    memory_log.append_entry("user_message", payload, "fixture-time")
+    before = memory_log.load_summary_state()
+    assert [entry.payload for entry in before.unsummarized_entries] == [payload]
+
+    before.summary_text = f"summary{separator}continued"
+    memory_log.write_summary_state(before)
+    after = memory_log.load_summary_state()
+    assert after == before
+    assert payload in memory_log.render_transcript(after)
+
+
+def test_legacy_crlf_and_unicode_separator_survive_without_rewriting(log_path):
+    log_path.parent.mkdir(parents=True)
+    legacy = (
+        b'<summary_info>{"last_index": 7}</summary_info>\r\n'
+        b'<conversation_summary>one\\ntwo\xe2\x80\xa8three</conversation_summary>\r\n'
+        b'<user_message timestamp="fixture">old\xc2\x85entry</user_message>\r\n'
+    )
+    log_path.write_bytes(legacy)
+    memory_log = WorkingMemoryLog(log_path)
+    memory_log.append_entry("user_message", r"C:\new\path", "fixture-new")
+    state = memory_log.load_summary_state()
+    assert state.last_index == 7
+    assert state.summary_text == "one\ntwo\u2028three"
+    assert [entry.payload for entry in state.unsummarized_entries] == ["old\x85entry", r"C:\new\path"]
+    assert log_path.read_bytes().startswith(legacy)
