@@ -25,6 +25,20 @@ def _copy_harness_sources(destination: Path) -> None:
     (destination / "evals" / "results").mkdir(exist_ok=True)
 
 
+def _native_text_bytes(committed: bytes, *, line_ending: bytes) -> bytes:
+    # The existing generator writes in text mode with the platform's newline.
+    # Normalize only checkout line endings; preserve every other byte.
+    return committed.replace(b"\r\n", b"\n").replace(b"\n", line_ending)
+
+
+def test_artifact_comparison_translates_only_checkout_line_endings():
+    lf = b'{\n  "key": 42\n}'
+    crlf = b'{\r\n  "key": 42\r\n}'
+    assert _native_text_bytes(lf, line_ending=b"\r\n") == crlf
+    assert _native_text_bytes(crlf, line_ending=b"\n") == lf
+    assert _native_text_bytes(crlf, line_ending=b"\r\n") == crlf
+
+
 def test_committed_prompt_sizes_artifact_reproduces_byte_for_byte(tmp_path):
     checkout = tmp_path / "checkout"
     checkout.mkdir()
@@ -32,7 +46,7 @@ def test_committed_prompt_sizes_artifact_reproduces_byte_for_byte(tmp_path):
     committed = ROOT / "evals" / "results" / "prompt_sizes.json"
     before = committed.read_bytes()
 
-    env = {"TEMP": str(tmp_path / "temp")}
+    env = {"TEMP": str(tmp_path / "temp"), "PYTHONIOENCODING": "utf-8"}
     for key in ("PATH", "SYSTEMROOT"):
         if key in os.environ:
             env[key] = os.environ[key]
@@ -42,6 +56,7 @@ def test_committed_prompt_sizes_artifact_reproduces_byte_for_byte(tmp_path):
         env=env,
         capture_output=True,
         text=True,
+        encoding="utf-8",
         timeout=90,
     )
 
@@ -56,5 +71,5 @@ def test_committed_prompt_sizes_artifact_reproduces_byte_for_byte(tmp_path):
     assert set(payload) == expected_keys
     assert all(type(value) is int and value > 0 for value in payload.values())
     assert payload["b0|20000"] > payload["b0|30"]
-    assert generated.read_bytes() == before
+    assert generated.read_bytes() == _native_text_bytes(before, line_ending=os.linesep.encode("ascii"))
     assert committed.read_bytes() == before

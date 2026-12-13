@@ -52,7 +52,8 @@ TEMP=/tmp/openpoke-prompt-sizes-temp python -m evals.harness.prompt_sizes
 `evals/results/prompt_sizes.json` is a current-code generated artifact, not a frozen
 historical result. When prompt construction, routing setup code, world generation, or the
 scenario sample changes its output, regenerate it with the command above and commit the
-changed artifact. The offline suite checks byte-for-byte reproduction in an isolated copy,
+changed artifact. The offline suite checks exact output bytes in an isolated copy after
+accounting for the generator's platform-specific line endings,
 so a mismatch is a stale artifact rather than an unexplained verification failure.
 
 Committed baselines: `evals/caching/baseline/summary.json` reports 1 miss then 3 hits
