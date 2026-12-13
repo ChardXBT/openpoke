@@ -48,6 +48,7 @@ def haiku_rows() -> list[dict]:
 
 
 def write(name: str, rows: list[dict], chart_model: str | None = None) -> None:
+    """Publish each text file atomically; the result directory is not a transaction."""
     if not rows:
         return
     out = RESULTS / name

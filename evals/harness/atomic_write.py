@@ -20,15 +20,32 @@ def write_text_atomic(path: Path, content: str, *, encoding: str = "utf-8") -> N
     )
     temporary = Path(temporary_name)
     try:
+        # Retain ownership of the raw descriptor until the text wrapper is
+        # finished. A failed or interrupted wrapper setup cannot steal it.
         try:
-            handle = os.fdopen(descriptor, "w", encoding=encoding)
-        except Exception:
-            os.close(descriptor)
+            handle = os.fdopen(descriptor, "w", encoding=encoding, closefd=False)
+            try:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+            except BaseException:
+                # Buffered close may try to flush again. Do not mask the first error.
+                try:
+                    handle.close()
+                except OSError:
+                    pass
+                raise
+            else:
+                handle.close()
+        except BaseException:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
             raise
-        with handle:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
+        else:
+            # Windows replacement requires our own raw handle to be closed.
+            os.close(descriptor)
 
         for attempt in range(_REPLACE_ATTEMPTS):
             try:

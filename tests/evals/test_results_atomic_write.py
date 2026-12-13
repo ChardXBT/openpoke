@@ -48,8 +48,9 @@ def _install_partial_writer(monkeypatch) -> None:
     real_write = os.write
 
     class PartialFDWriter:
-        def __init__(self, descriptor):
+        def __init__(self, descriptor, *, closefd=True):
             self.descriptor = descriptor
+            self.closefd = closefd
 
         def write(self, text):
             real_write(self.descriptor, text.encode("utf-8")[:9])
@@ -64,8 +65,12 @@ def _install_partial_writer(monkeypatch) -> None:
         def __enter__(self):
             return self
 
+        def close(self):
+            if self.closefd:
+                os.close(self.descriptor)
+
         def __exit__(self, exc_type, exc, traceback):
-            os.close(self.descriptor)
+            self.close()
             return False
 
     class PartialIOWriter:
@@ -95,7 +100,7 @@ def _install_partial_writer(monkeypatch) -> None:
             return PartialIOWriter(file, mode, *args, **kwargs)
         return real_io_open(file, mode, *args, **kwargs)
 
-    monkeypatch.setattr(os, "fdopen", lambda descriptor, *args, **kwargs: PartialFDWriter(descriptor))
+    monkeypatch.setattr(os, "fdopen", lambda descriptor, *args, **kwargs: PartialFDWriter(descriptor, closefd=kwargs.get("closefd", True)))
     monkeypatch.setattr(io, "open", partial_io_open)
 
 
@@ -124,7 +129,9 @@ def test_results_write_round_trips_byte_compatible_rows_and_summary(tmp_path, mo
     assemble.write("cell", rows)
 
     expected_rows = "\n".join(json.dumps(row, default=str) for row in rows) + "\n"
-    assert (out / "rows.jsonl").read_bytes() == expected_rows.encode("utf-8")
+    legacy = tmp_path / "legacy-format.jsonl"
+    legacy.write_text(expected_rows, encoding="utf-8")
+    assert (out / "rows.jsonl").read_bytes() == legacy.read_bytes()
     assert json.loads((out / "rows.jsonl").read_text(encoding="utf-8").splitlines()[0]) == rows[0]
     assert (out / "summary.md").read_text(encoding="utf-8") == "# test summary\n"
     assert _temporary_files(out) == []
@@ -156,8 +163,9 @@ def _install_chunked_writer(monkeypatch, state: _ChunkedWriteState) -> None:
         return write_once(text)
 
     class ChunkedFDWriter:
-        def __init__(self, descriptor):
+        def __init__(self, descriptor, *, closefd=True):
             self.descriptor = descriptor
+            self.closefd = closefd
 
         def write(self, text):
             def write_once(part):
@@ -178,8 +186,12 @@ def _install_chunked_writer(monkeypatch, state: _ChunkedWriteState) -> None:
         def __enter__(self):
             return self
 
+        def close(self):
+            if self.closefd:
+                os.close(self.descriptor)
+
         def __exit__(self, exc_type, exc, traceback):
-            os.close(self.descriptor)
+            self.close()
             return False
 
     class ChunkedIOWriter:
@@ -207,7 +219,7 @@ def _install_chunked_writer(monkeypatch, state: _ChunkedWriteState) -> None:
             return ChunkedIOWriter(file, mode, *args, **kwargs)
         return real_io_open(file, mode, *args, **kwargs)
 
-    monkeypatch.setattr(os, "fdopen", lambda descriptor, *args, **kwargs: ChunkedFDWriter(descriptor))
+    monkeypatch.setattr(os, "fdopen", lambda descriptor, *args, **kwargs: ChunkedFDWriter(descriptor, closefd=kwargs.get("closefd", True)))
     monkeypatch.setattr(io, "open", chunked_io_open)
 
 
@@ -339,4 +351,109 @@ def test_atomic_write_round_trips_empty_unicode_and_huge_text(tmp_path):
     for content in payloads:
         atomic_write.write_text_atomic(target, content)
         assert target.read_text(encoding="utf-8") == content
+    assert _temporary_files(tmp_path) == []
+
+
+def test_interrupted_fd_adoption_closes_descriptor_and_preserves_target(tmp_path, monkeypatch):
+    from evals.harness.atomic_write import write_text_atomic
+
+    target = tmp_path / "state.json"
+    target.write_bytes(b"old")
+    descriptors = []
+    error = KeyboardInterrupt("synthetic fd adoption interruption")
+
+    def interrupt(descriptor, *args, **kwargs):
+        descriptors.append(descriptor)
+        raise error
+
+    monkeypatch.setattr(os, "fdopen", interrupt)
+    try:
+        with pytest.raises(KeyboardInterrupt) as caught:
+            write_text_atomic(target, "new")
+        assert caught.value is error
+        assert len(descriptors) == 1
+        with pytest.raises(OSError):
+            os.fstat(descriptors[0])
+        assert target.read_bytes() == b"old"
+        assert _temporary_files(tmp_path) == []
+    finally:
+        # The intentionally unfixed replay must not leave a process handle open.
+        for descriptor in descriptors:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+
+
+def test_failed_fd_adoption_does_not_replace_the_original_error(tmp_path, monkeypatch):
+    from evals.harness.atomic_write import write_text_atomic
+
+    target = tmp_path / "state.json"
+    target.write_bytes(b"old")
+    error = LookupError("synthetic wrapper setup failure")
+
+    def consume_then_fail(descriptor, *args, closefd=True, **kwargs):
+        if closefd:
+            os.close(descriptor)
+        raise error
+
+    monkeypatch.setattr(os, "fdopen", consume_then_fail)
+    with pytest.raises(LookupError) as caught:
+        write_text_atomic(target, "new")
+    assert caught.value is error
+    assert target.read_bytes() == b"old"
+    assert _temporary_files(tmp_path) == []
+
+
+def test_interrupted_summary_write_preserves_summary_not_a_two_file_transaction(tmp_path, monkeypatch):
+    out = _use_fast_output(tmp_path, monkeypatch)
+    out.mkdir()
+    summary = out / "summary.md"
+    summary.write_bytes(b"earlier complete summary")
+    (out / "rows.jsonl").write_bytes(b"earlier complete rows")
+    original_writer = assemble.write_text_atomic
+
+    def fail_summary(path, content):
+        if path == summary:
+            with monkeypatch.context() as fake:
+                _install_partial_writer(fake)
+                original_writer(path, content)
+        else:
+            original_writer(path, content)
+
+    monkeypatch.setattr(assemble, "write_text_atomic", fail_summary)
+    rows = _rows(iteration=7)
+    with pytest.raises(OSError, match="simulated crash during write"):
+        assemble.write("cell", rows)
+
+    assert _read_iterations(out / "rows.jsonl") == {7}
+    assert summary.read_bytes() == b"earlier complete summary"
+    assert _temporary_files(out) == []
+
+
+def test_wrapper_close_failure_does_not_mask_the_write_failure(tmp_path, monkeypatch):
+    from evals.harness.atomic_write import write_text_atomic
+
+    target = tmp_path / "state.json"
+    target.write_bytes(b"old")
+    primary = OSError("synthetic write error")
+
+    class FailingWriter:
+        def write(self, text):
+            raise primary
+
+        def close(self):
+            raise OSError("synthetic wrapper close error")
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            self.close()
+
+    monkeypatch.setattr(os, "fdopen", lambda *_args, **_kwargs: FailingWriter())
+    with pytest.raises(OSError) as caught:
+        write_text_atomic(target, "new")
+    assert caught.value is primary
+    assert target.read_bytes() == b"old"
     assert _temporary_files(tmp_path) == []
