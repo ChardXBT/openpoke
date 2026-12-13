@@ -21,12 +21,12 @@ def _working_memory_path() -> Path:
 
 def _encode_payload(payload: str) -> str:
     normalized = payload.replace("\r\n", "\n").replace("\r", "\n")
-    collapsed = normalized.replace("\n", "\\n")
-    return escape(collapsed, quote=False)
+    escaped = escape(normalized, quote=False).replace("\\", "&#92;")
+    return escaped.replace("\n", "\\n")
 
 
 def _decode_payload(payload: str) -> str:
-    return unescape(payload).replace("\\n", "\n")
+    return unescape(payload.replace("\\n", "\n"))
 
 
 def _format_line(tag: str, payload: str, timestamp: Optional[str] = None) -> str:
@@ -99,7 +99,8 @@ class WorkingMemoryLog:
     def load_summary_state(self) -> SummaryState:
         with self._lock:
             try:
-                lines = self._path.read_text(encoding="utf-8").splitlines()
+                # Text mode normalizes CRLF; other Unicode separators belong to the payload.
+                lines = self._path.read_text(encoding="utf-8").split("\n")
             except FileNotFoundError:
                 return SummaryState.empty()
             except Exception as exc:  # pragma: no cover - defensive
@@ -124,8 +125,10 @@ class WorkingMemoryLog:
                     data = json.loads(payload)
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(data, dict):
+                    continue
                 last_index_val = data.get("last_index")
-                if isinstance(last_index_val, int):
+                if type(last_index_val) is int:
                     last_index = last_index_val
                 updated_raw = data.get("updated_at")
                 if isinstance(updated_raw, str) and updated_raw:
