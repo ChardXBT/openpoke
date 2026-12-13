@@ -130,3 +130,48 @@ for (const route of routes) {
     });
   });
 }
+
+for (const route of routes) {
+  test(`${route.name} rejects invalid UTF-8 without changing the identifier`, async () => {
+    const { POST } = loadRoute(route.name);
+    const before = Buffer.from('{"userId":"fixture-');
+    const after = Buffer.from('"}');
+    const corrupted = Buffer.concat([before, Buffer.from([0xff]), after]);
+    await withMockedUpstream(async (calls) => {
+      const response = await POST(requestFor(route.name, corrupted));
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { ok: false, error: 'Invalid JSON body' });
+      assert.equal(calls.length, 0);
+    });
+  });
+
+  test(`${route.name} reports interrupted body reads without exposing the raw error`, async () => {
+    const { POST } = loadRoute(route.name);
+    const readFailure = new ReadableStream({
+      start(controller) { controller.error(new Error('PRIVATE_FIXTURE_READ_DETAIL')); },
+    });
+    const request = new Request(`http://localhost/api/gmail/${route.name}`, {
+      method: 'POST',
+      body: readFailure,
+      duplex: 'half',
+    });
+    await withMockedUpstream(async (calls) => {
+      const response = await POST(request);
+      assert.equal(response.status, 400);
+      assert.deepEqual(await response.json(), { ok: false, error: 'Unable to read request body' });
+      assert.equal(calls.length, 0);
+    });
+  });
+
+  test(`${route.name} preserves valid Unicode and accepted UTF-8 BOM behavior`, async () => {
+    const { POST } = loadRoute(route.name);
+    const userId = 'café-fixture-🧪';
+    const encoded = Buffer.from('\uFEFF' + JSON.stringify({ userId }), 'utf8');
+    await withMockedUpstream(async (calls) => {
+      const response = await POST(requestFor(route.name, encoded));
+      assert.equal(response.status, 200);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(JSON.parse(calls[0].init.body), { ...route.emptyPayload, user_id: userId });
+    });
+  });
+}

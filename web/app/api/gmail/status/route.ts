@@ -1,11 +1,11 @@
-import { invalidJsonBodyResponse, readOptionalJsonBody } from '@/lib/jsonBody';
+import { jsonBodyErrorResponse, readOptionalJsonBody } from '@/lib/jsonBody';
 import { pythonAuthHeaders } from '@/lib/ownerAuth';
 
 export const runtime = 'nodejs';
 
 export async function POST(req: Request) {
   const parsedBody = await readOptionalJsonBody(req);
-  if (!parsedBody.ok) return invalidJsonBodyResponse();
+  if (!parsedBody.ok) return jsonBodyErrorResponse(parsedBody.reason);
   const body = parsedBody.body;
   const userId = body?.userId || '';
   const connectionRequestId = body?.connectionRequestId || '';
