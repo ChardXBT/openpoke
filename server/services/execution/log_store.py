@@ -131,7 +131,8 @@ class ExecutionAgentLogStore:
         path = self._log_path(agent_name)
         with self._lock_for(agent_name):
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                # Text mode normalizes CRLF; other Unicode separators belong to the payload.
+                lines = path.read_text(encoding="utf-8").split("\n")
             except FileNotFoundError:
                 lines = []
             except Exception as exc:

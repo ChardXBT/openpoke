@@ -127,3 +127,40 @@ def test_large_literal_backslash_payload_round_trips_in_both_codecs():
     assert execution_log_module._decode_payload(
         execution_log_module._encode_payload(payload)
     ) == payload
+
+
+@pytest.mark.parametrize("separator", ["\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+def test_conversation_record_preserves_non_newline_separators(conversation_log, separator):
+    payload = f"first{separator}second\nthird" + r"\new"
+    conversation_log.record_user_message(payload)
+    conversation_log.record_user_message("next record")
+    assert [value for _, _, value in conversation_log.iter_entries()] == [payload, "next record"]
+
+
+@pytest.mark.parametrize("separator", ["\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029"])
+def test_execution_record_preserves_non_newline_separators(tmp_path, separator):
+    store = ExecutionAgentLogStore(tmp_path)
+    payload = f"first{separator}second\nthird" + r"\new"
+    store.record_request("fixture", payload)
+    store.record_request("fixture", "next record")
+    assert [value for _, _, value in store.iter_entries("fixture")] == [payload, "next record"]
+
+
+def test_mixed_legacy_crlf_and_new_conversation_records(conversation_log):
+    legacy = b"<user_message>line1\\nline2 &amp;\xe2\x80\xa8more</user_message>\r\n"
+    conversation_log._path.write_bytes(legacy)
+    recent = r"C:\new\path"
+    conversation_log.record_user_message(recent)
+    assert [value for _, _, value in conversation_log.iter_entries()] == ["line1\nline2 &\u2028more", recent]
+    assert conversation_log._path.read_bytes().startswith(legacy)
+
+
+def test_mixed_legacy_crlf_and_new_execution_records(tmp_path):
+    store = ExecutionAgentLogStore(tmp_path)
+    path = store._log_path("fixture")
+    legacy = b"<request>line1\\nline2 &amp;\xe2\x80\xa8more</request>\r\n"
+    path.write_bytes(legacy)
+    recent = r"C:\new\path"
+    store.record_request("fixture", recent)
+    assert [value for _, _, value in store.iter_entries("fixture")] == ["line1\nline2 &\u2028more", recent]
+    assert path.read_bytes().startswith(legacy)
