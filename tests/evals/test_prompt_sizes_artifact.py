@@ -71,5 +71,5 @@ def test_committed_prompt_sizes_artifact_reproduces_byte_for_byte(tmp_path):
     assert set(payload) == expected_keys
     assert all(type(value) is int and value > 0 for value in payload.values())
     assert payload["b0|20000"] > payload["b0|30"]
-    assert generated.read_bytes() == _native_text_bytes(before, line_ending=os.linesep.encode("ascii"))
+    assert generated.read_bytes() == before.replace(b"\r\n", b"\n")
     assert committed.read_bytes() == before

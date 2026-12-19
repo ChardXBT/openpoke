@@ -1,5 +1,8 @@
 import asyncio
 import json
+import os
+import threading
+import time
 
 import pytest
 
@@ -68,6 +71,177 @@ def test_budget_blocks_over_cap(tmp_path):
 def test_budget_persists(tmp_path):
     Budget(1.0, tmp_path / "l.json").charge(0.25)
     assert Budget(1.0, tmp_path / "l.json").spent() == pytest.approx(0.25)
+
+
+def test_budget_write_failure_preserves_old_ledger_and_cleans_temp(tmp_path, monkeypatch):
+    import evals.harness.llm as llm_module
+
+    ledger = tmp_path / "ledger.json"
+    original = '{"spent_usd": 0.5, "calls": 2}'
+    ledger.write_text(original, encoding="utf-8")
+
+    class PartialWriter:
+        def __init__(self, descriptor):
+            self.descriptor = descriptor
+
+        def write(self, text):
+            llm_module.os.write(self.descriptor, text[:12].encode("utf-8"))
+            raise OSError("simulated crash during write")
+
+        def flush(self):
+            pass
+
+        def fileno(self):
+            return self.descriptor
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, traceback):
+            llm_module.os.close(self.descriptor)
+            return False
+
+    def failing_fdopen(descriptor, *args, **kwargs):
+        return PartialWriter(descriptor)
+
+    monkeypatch.setattr(llm_module.os, "fdopen", failing_fdopen)
+
+    with pytest.raises(OSError, match="simulated crash during write"):
+        Budget(1.0, ledger).charge(0.25)
+
+    assert ledger.read_text(encoding="utf-8") == original
+    assert [path.name for path in tmp_path.iterdir()] == [ledger.name]
+
+
+def test_budget_ledger_write_round_trips_without_temp_files(tmp_path):
+    ledger = tmp_path / "nested" / "ledger.json"
+    Budget(1.0, ledger).charge(0.25)
+
+    assert json.loads(ledger.read_text(encoding="utf-8")) == {"spent_usd": 0.25, "calls": 1}
+    assert [path.name for path in ledger.parent.iterdir()] == [ledger.name]
+    reloaded = Budget(1.0, ledger)
+    assert reloaded.spent() == pytest.approx(0.25)
+    reloaded.charge(-100.0)
+    assert json.loads(ledger.read_text(encoding="utf-8")) == {"spent_usd": 0.25, "calls": 2}
+
+
+def test_atomic_ledger_write_edge_payloads(tmp_path):
+    import evals.harness.llm as llm_module
+
+    target = tmp_path / "ledger.json"
+    payloads = [
+        "",
+        "café schedule — 東京\n",
+        json.dumps({"spent_usd": 1e300, "calls": 0, "pad": "x" * 10_000}, ensure_ascii=False),
+    ]
+    for content in payloads * 2:
+        llm_module._write_text_atomic(target, content)
+        assert target.read_text(encoding="utf-8") == content
+    assert [path.name for path in tmp_path.iterdir()] == [target.name]
+
+
+def test_atomic_ledger_write_retries_replace_permission_error(tmp_path, monkeypatch):
+    import evals.harness.llm as llm_module
+
+    target = tmp_path / "ledger.json"
+    target.write_text('{"spent_usd": 0.0, "calls": 0}', encoding="utf-8")
+    real_replace = llm_module.os.replace
+    real_fsync = llm_module.os.fsync
+    attempts = 0
+    sleeps = []
+    fsyncs = []
+
+    def flaky_replace(source, destination):
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise PermissionError("reader still has the file open")
+        return real_replace(source, destination)
+
+    def spy_fsync(descriptor):
+        fsyncs.append(descriptor)
+        return real_fsync(descriptor)
+
+    monkeypatch.setattr(llm_module.os, "replace", flaky_replace)
+    monkeypatch.setattr(llm_module.os, "fsync", spy_fsync)
+    monkeypatch.setattr(llm_module.time, "sleep", lambda seconds: sleeps.append(seconds))
+
+    llm_module._write_text_atomic(target, '{"spent_usd": 0.25, "calls": 1}')
+
+    assert attempts == 3
+    assert len(sleeps) == 2
+    assert len(fsyncs) == 1
+    assert json.loads(target.read_text(encoding="utf-8")) == {"spent_usd": 0.25, "calls": 1}
+
+
+def test_atomic_ledger_write_raises_after_replace_retries_and_cleans_temp(tmp_path, monkeypatch):
+    import evals.harness.llm as llm_module
+
+    target = tmp_path / "ledger.json"
+    original = '{"spent_usd": 0.0, "calls": 0}'
+    target.write_text(original, encoding="utf-8")
+    attempts = 0
+
+    def locked_replace(source, destination):
+        nonlocal attempts
+        attempts += 1
+        raise PermissionError("reader still has the file open")
+
+    monkeypatch.setattr(llm_module.os, "replace", locked_replace)
+    monkeypatch.setattr(llm_module.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(PermissionError, match="reader still has the file open"):
+        llm_module._write_text_atomic(target, '{"spent_usd": 0.25, "calls": 1}')
+
+    assert attempts == 5
+    assert target.read_text(encoding="utf-8") == original
+    assert [path.name for path in tmp_path.iterdir()] == [target.name]
+
+
+def test_atomic_ledger_write_concurrent_readers_never_see_partial_file(tmp_path):
+    import evals.harness.llm as llm_module
+
+    target = tmp_path / "ledger.json"
+    width = 2000
+    llm_module._write_text_atomic(target, json.dumps({"spent_usd": 0.0, "calls": 0, "pad": "0" * width}))
+    errors: list[BaseException] = []
+    stop = threading.Event()
+
+    def writer() -> None:
+        try:
+            for iteration in range(1, 31):
+                llm_module._write_text_atomic(
+                    target,
+                    json.dumps({"spent_usd": float(iteration), "calls": iteration, "pad": str(iteration) * width}),
+                )
+        except BaseException as exc:  # pragma: no cover - failure is asserted below
+            errors.append(exc)
+        finally:
+            stop.set()
+
+    def reader() -> None:
+        while not stop.is_set():
+            try:
+                value = json.loads(target.read_text(encoding="utf-8"))
+                expected = str(int(value["spent_usd"])) * width
+                if value["pad"] != expected or int(value["calls"]) != int(value["spent_usd"]):
+                    errors.append(AssertionError("reader saw a partial ledger"))
+            except PermissionError:
+                if os.name != "nt":
+                    raise
+            except BaseException as exc:  # pragma: no cover - failure is asserted below
+                errors.append(exc)
+            if os.name == "nt":
+                time.sleep(0.001)
+
+    threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert all(not thread.is_alive() for thread in threads)
+    assert errors == []
 
 
 class _Pricing(Pricing):
@@ -240,6 +414,76 @@ def test_run_writes_rows_and_summary(tmp_path):
     assert summary["ours|fake/model|6"]["clarify_recall"] == 1.0
 
 
+def _sampling_scenario(family: int, number: int) -> Scenario:
+    return Scenario(f"s-{family}-{number}", family, "dev", [], "do it", None, Gold("NEW"), False)
+
+
+def _uneven_family_scenarios() -> list[Scenario]:
+    scenarios = []
+    for family, count in [(1, 1), (2, 5), (3, 1), (4, 4)]:
+        scenarios.extend(_sampling_scenario(family, n) for n in range(count))
+    return scenarios
+
+
+def test_sample_covers_every_family_with_uneven_family_sizes():
+    scenarios = _uneven_family_scenarios()
+    positions = {scenario.id: i for i, scenario in enumerate(scenarios)}
+    for sample_size in (4, 5, 8):
+        picked = runner._sample_scenarios(scenarios, sample_size)
+        assert len(picked) == sample_size
+        assert {s.family for s in picked} == {1, 2, 3, 4}
+        assert len({s.id for s in picked}) == sample_size
+        assert [positions[s.id] for s in picked] == sorted(positions[s.id] for s in picked)
+        assert picked == runner._sample_scenarios(scenarios, sample_size)
+
+
+def test_sample_below_family_count_is_deterministic_evenly_spaced_subset():
+    scenarios = _uneven_family_scenarios()
+    positions = {scenario.id: i for i, scenario in enumerate(scenarios)}
+    expected_ids = {
+        1: ["s-1-0"],
+        2: ["s-1-0", "s-2-4"],
+        3: ["s-1-0", "s-2-2", "s-4-0"],
+    }
+    for sample_size in (1, 2, 3):
+        picked = runner._sample_scenarios(scenarios, sample_size)
+        assert [s.id for s in picked] == expected_ids[sample_size]
+        assert len({s.id for s in picked}) == sample_size
+        assert [positions[s.id] for s in picked] == sorted(positions[s.id] for s in picked)
+        assert picked == runner._sample_scenarios(scenarios, sample_size)
+
+
+def test_sample_empty_zero_negative_and_huge_input():
+    scenarios = _uneven_family_scenarios()
+    assert runner._sample_scenarios([], 3) == []
+    assert runner._sample_scenarios(scenarios, 0) == []
+    assert runner._sample_scenarios(scenarios, -2) == []
+    assert runner._sample_scenarios(scenarios, len(scenarios)) == scenarios
+    assert runner._sample_scenarios(scenarios, len(scenarios) + 20) == scenarios
+
+
+def test_heldout_seed2_sample_10_covers_all_ten_families():
+    from evals.world.generate import build_world
+    from evals.world.scenarios import build_scenarios
+
+    scenarios = build_scenarios(build_world(30, 2))
+    picked = runner._sample_scenarios(scenarios, 10)
+    assert len(picked) == 10
+    assert {s.family for s in picked} == set(range(1, 11))
+
+
+def test_run_sample_uses_family_covering_selection(tmp_path):
+    scenarios = _uneven_family_scenarios()
+    client = FakeClient(lambda _system, _messages: {"content": "done"}, tmp=tmp_path)
+    out = tmp_path / "sampled-run"
+    asyncio.run(runner.run([B0Names()], "dev", [6], client, out, concurrency=2, sample=4,
+                           world_factory=make_world, scenario_factory=lambda _world: scenarios,
+                           log=lambda _m: None))
+    rows = [json.loads(line) for line in (out / "rows.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 4
+    assert {row["family"] for row in rows} == {1, 2, 3, 4}
+
+
 def test_answer_matches_needs_specific_facts():
     from evals.harness.grade import answer_matches
 
@@ -373,3 +617,44 @@ def test_code_digest_ignores_line_endings_and_reporting(tmp_path):
     assert runner.code_digest(tmp_path) == before
     (tmp_path / "evals/schema.py").write_bytes(b"x = 2\n")
     assert runner.code_digest(tmp_path) != before
+
+
+@pytest.mark.parametrize("sample", [0, -1])
+def test_run_rejects_nonpositive_sample_before_touching_heldout_ledger(
+    sample, tmp_path, monkeypatch
+):
+    scenarios = _uneven_family_scenarios()
+    client = FakeClient(lambda _system, _messages: {"content": "done"}, tmp=tmp_path)
+    ledger = tmp_path / "frozen" / "runs.jsonl"
+    out = tmp_path / "invalid-run"
+    monkeypatch.setattr(runner, "HELDOUT2_RUNS", ledger)
+    # A fresh synthetic cell: isolate argument validation from the independent freeze checks.
+    monkeypatch.setattr(runner, "heldout2_check", lambda *_args: None)
+
+    with pytest.raises(ValueError, match="sample size must be positive"):
+        asyncio.run(runner.run(
+            [B0Names()], "heldout2", [6], client, out, sample=sample,
+            world_factory=make_world, scenario_factory=lambda _world: scenarios,
+            log=lambda _m: None,
+        ))
+
+    assert not ledger.exists()
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("sample", ["0", "-1"])
+def test_cli_rejects_nonpositive_sample_before_initializing_client(
+    sample, tmp_path, monkeypatch, capsys
+):
+    out = tmp_path / "invalid-cli"
+
+    def fake_budget(*_args, **_kwargs):
+        pytest.fail("Invalid CLI input must not initialize a model budget")
+
+    monkeypatch.setattr(runner, "budget_for", fake_budget)
+    with pytest.raises(SystemExit) as caught:
+        runner.main(["--sample", sample, "--out", str(out)])
+
+    assert caught.value.code == 2
+    assert "--sample must be positive" in capsys.readouterr().err
+    assert not out.exists()

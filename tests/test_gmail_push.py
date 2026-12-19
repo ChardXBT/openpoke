@@ -129,6 +129,27 @@ def test_owned_reply_is_dispatched_and_marked_seen(tmp_path):
     assert gateway.history_calls == [("10", None)]
 
 
+def test_seen_store_read_failure_propagates_without_dispatching(tmp_path):
+    class RaisingSeenStore:
+        def is_seen(self, message_id):
+            raise OSError("seen store unavailable")
+
+    reg = owned_registry(tmp_path)
+    gateway = FakeGateway()
+    gateway.pages = [{"history": [added("m1", "thr_1", history_id=20)], "historyId": "20"}]
+    gateway.messages["m1"] = api_message()
+    service, _, dispatched = make_service(tmp_path, gateway, registry=reg, seen=RaisingSeenStore())
+    service.store.set_history(10, ME)
+
+    with pytest.raises(OSError, match="seen store unavailable"):
+        asyncio.run(service.handle_pubsub(envelope(20)))
+
+    assert dispatched == []
+    assert gateway.message_calls == []
+    assert "m1" not in service.store.processed_ids
+    assert service.store.last_history_id == 10
+
+
 def test_duplicate_and_out_of_order_notifications_do_not_refetch(tmp_path):
     service, gateway, dispatched = make_service(tmp_path)
     service.store.set_history(30, ME)
