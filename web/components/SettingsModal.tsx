@@ -14,7 +14,7 @@ function isExpectedLocalStorageError(error: unknown, operation: StorageOperation
 }
 
 function warnStorageFallback(context: string, keys: string[], error: DOMException) {
-  console.warn(`[settings] ${context} failed for ${keys.join(', ')}; continuing without persisted state`, error);
+  console.warn(`[settings] ${context} failed for ${keys.join(', ')} (${error.name}); continuing without persisted state`);
 }
 
 function readStorageItem(key: string): string {

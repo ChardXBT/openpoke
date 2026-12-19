@@ -62,14 +62,14 @@ function loadSettingsModule() {
     },
     fileName: sourcePath,
   });
-  const module = { exports: {} };
+  const mod = { exports: {} };
   const requireStub = (id) => {
     if (id === 'react') return harness.React;
     throw new Error(`Unexpected import in test harness: ${id}`);
   };
   const run = new Function('require', 'module', 'exports', '__filename', 'React', outputText);
-  run(requireStub, module, module.exports, sourcePath, harness.React);
-  return { exports: module.exports, harness };
+  run(requireStub, mod, mod.exports, sourcePath, harness.React);
+  return { exports: mod.exports, harness };
 }
 
 function flattenChildren(children) {
@@ -169,6 +169,7 @@ test('useSettings logs once and keeps fallback when timezone persistence hits qu
     assert.doesNotThrow(() => hook.setSettings({ timezone: 'Europe/London' }));
     assert.equal(harness.stateSlots[0].timezone, 'Europe/London');
     assert.equal(warn.messages.length, 1);
+    assert.equal(warn.messages[0].length, 1);
     assert.match(String(warn.messages[0][0]), /user_timezone/);
   } finally {
     warn.restore();
@@ -232,6 +233,7 @@ test('connect Gmail logs when the connection request id cannot be persisted', as
     await findButton(tree, 'Connect Gmail').props.onClick();
     assert.equal(harness.stateSlots[7], 'conn-1');
     assert.equal(warn.messages.length, 1);
+    assert.equal(warn.messages[0].length, 1);
     assert.match(String(warn.messages[0][0]), /gmail_connection_request_id/);
   } finally {
     warn.restore();
@@ -265,6 +267,7 @@ test('refresh Gmail status logs when connected state cannot be cached', async ()
       ['gmail_connected', 'gmail_email', 'openpoke_user_id'],
     );
     assert.equal(warn.messages.length, 1);
+    assert.equal(warn.messages[0].length, 1);
     assert.match(String(warn.messages[0][0]), /gmail_connected/);
   } finally {
     warn.restore();
@@ -297,6 +300,7 @@ test('refresh Gmail status logs when stale connected cache cannot be cleared', a
       ['gmail_connected', 'gmail_email'],
     );
     assert.equal(warn.messages.length, 1);
+    assert.equal(warn.messages[0].length, 1);
     assert.match(String(warn.messages[0][0]), /gmail_connected/);
   } finally {
     warn.restore();
@@ -332,6 +336,7 @@ test('disconnect Gmail logs when persisted state cannot be cleared', async () =>
     assert.equal(harness.stateSlots[5], false);
     assert.equal(harness.stateSlots[7], '');
     assert.equal(warn.messages.length, 1);
+    assert.equal(warn.messages[0].length, 1);
     assert.match(String(warn.messages[0][0]), /localStorage cleanup/);
   } finally {
     warn.restore();
