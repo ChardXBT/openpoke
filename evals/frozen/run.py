@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
+from evals.harness.atomic_write import write_text_atomic
 from server.config import Settings
 from server.services.execution.registry import AgentRecord, AgentRegistry, Ref, normalize_name
 from server.services.execution.search import search_agents
@@ -141,7 +142,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
     args.out.mkdir(parents=True, exist_ok=True)
     summary = summarize(cases, args.out / "work")
-    (args.out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    write_text_atomic(args.out / "summary.json", json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
     print(json.dumps({k: summary[k] for k in ("passed", "total", "pass_rate")}, sort_keys=True))
     return 0 if summary["passed"] == summary["total"] else 1
 

@@ -19,14 +19,18 @@ class _FakeSetup:
         self.name = name
 
     def prepare(self, world, scenario, temp_dir):
-        return SimpleNamespace(prompt_chars=350 + len(self.name) * 35 + scenario * 7)
+        return SimpleNamespace(prompt_chars=350 + len(self.name) * 35 + scenario.index * 7)
 
 
 def _run_prompt_sizes(monkeypatch, tmp_path):
     monkeypatch.setenv("TEMP", str(tmp_path))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(generate, "build_world", lambda size, seed: {"size": size, "seed": seed})
-    monkeypatch.setattr(scenarios, "build_scenarios", lambda world: list(range(6)))
+    monkeypatch.setattr(
+        scenarios,
+        "build_scenarios",
+        lambda world: [SimpleNamespace(family=f"fam-{i}", index=i) for i in range(6)],
+    )
     monkeypatch.setattr(runner, "make_setup", lambda name: _FakeSetup(name))
     runpy.run_module("evals.harness.prompt_sizes", run_name="__main__")
 
