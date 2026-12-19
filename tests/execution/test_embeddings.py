@@ -1,95 +1,161 @@
-import hashlib
-import os
-from pathlib import Path
+import sqlite3
+import threading
 
 import pytest
 
-from server.services.execution.embeddings import MODEL, cached_embeddings
+from server.services.execution.embeddings import EmbeddingStore, cached_embeddings, digest_for
 
 
-def _cache_path(root: Path, text: str) -> Path:
-    digest = hashlib.sha256(f"{MODEL}\0{text}".encode("utf-8")).hexdigest()
-    return root / f"{digest}.json"
+def fake_vectors(texts, dimensions=3):
+    return [[float(len(text) % 7), float(index), 1.0][:dimensions] for index, text in enumerate(texts)]
 
 
-def _install_partial_write_failure(monkeypatch) -> None:
-    """Make direct and atomic text writers fail after a partial write."""
-    real_write_text = Path.write_text
-    real_fdopen = os.fdopen
+def test_cache_reuse_duplicates_unicode_and_compact_database(tmp_path):
+    calls = []
 
-    class PartialWriter:
-        def __init__(self, handle):
-            self.handle = handle
+    def embedder(texts):
+        calls.append(list(texts))
+        return fake_vectors(texts)
 
-        def write(self, content):
-            partial = content[: max(1, len(content) // 2)]
-            self.handle.write(partial)
-            self.handle.flush()
-            raise OSError("simulated crash during write")
-
-        def flush(self):
-            return self.handle.flush()
-
-        def fileno(self):
-            return self.handle.fileno()
-
-        def close(self):
-            return self.handle.close()
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, traceback):
-            self.handle.close()
-            return False
-
-    def partial_fdopen(fd, mode="r", *args, **kwargs):
-        handle = real_fdopen(fd, mode, *args, **kwargs)
-        if any(flag in mode for flag in ("w", "a", "+")):
-            return PartialWriter(handle)
-        return handle
-
-    def partial_write_text(path, content, *args, **kwargs):
-        partial = content[: max(1, len(content) // 2)]
-        real_write_text(path, partial, *args, **kwargs)
-        raise OSError("simulated crash during write")
-
-    monkeypatch.setattr(Path, "write_text", partial_write_text)
-    monkeypatch.setattr(os, "fdopen", partial_fdopen)
+    texts = ["hello", "hello", "unicode café 東京 🚀"]
+    first = cached_embeddings(texts, embedder, tmp_path)
+    second = cached_embeddings(texts, embedder, tmp_path)
+    assert first == second
+    assert len(calls) == 1
+    assert calls[0] == ["hello", "unicode café 東京 🚀"]
+    assert (tmp_path / "embeddings.sqlite3").is_file()
+    assert not list(tmp_path.glob("*.json"))
 
 
-def _temporary_files(directory: Path) -> list[str]:
-    return sorted(path.name for path in directory.glob(".*.tmp"))
+def test_corrupt_cache_row_is_reembedded(tmp_path):
+    store = EmbeddingStore(tmp_path)
+    text = "corrupt me"
+    cached_embeddings([text], lambda texts: fake_vectors(texts), tmp_path)
+    digest = digest_for(text)
+    with sqlite3.connect(tmp_path / "embeddings.sqlite3") as conn:
+        conn.execute("UPDATE embeddings SET vector = ? WHERE digest = ?", (b"bad", digest))
+    calls = []
+    vectors = cached_embeddings([text], lambda texts: calls.append(list(texts)) or fake_vectors(texts), tmp_path)
+    assert len(vectors) == 1
+    assert calls == [[text]]
 
 
-def test_mid_write_failure_preserves_existing_cache_file_and_leaves_no_temp(tmp_path, monkeypatch):
-    text = "embedding cache partial write regression"
-    target = _cache_path(tmp_path, text)
-    prior_cache_bytes = b'{"not":"a numeric vector"}'
-    target.write_bytes(prior_cache_bytes)
-    _install_partial_write_failure(monkeypatch)
+def test_wrong_dimensional_embedder_output_is_rejected(tmp_path):
+    def broken(texts):
+        return [[1.0, 2.0] if index == 0 else [1.0, 2.0, 3.0] for index, _ in enumerate(texts)]
 
-    with pytest.raises(OSError, match="simulated crash during write"):
-        cached_embeddings([text], lambda texts: [[0.25, -0.0, 1e20]], tmp_path)
-
-    assert target.read_bytes() == prior_cache_bytes
-    assert _temporary_files(tmp_path) == []
+    with pytest.raises(ValueError, match="same dimensions"):
+        cached_embeddings(["one", "two"], broken, tmp_path)
 
 
-def test_embedding_cache_round_trips_exact_compact_json_bytes(tmp_path):
-    text = "embedding cache exact bytes regression"
-    vector = [0.25, -0.0, 1e20, 1.23456789012345]
-
-    vectors = cached_embeddings([text], lambda texts: [list(vector) for _ in texts], tmp_path)
-
-    assert vectors == [vector]
-    assert _cache_path(tmp_path, text).read_bytes() == b"[0.25,-0.0,1e+20,1.23456789012345]"
-    assert _temporary_files(tmp_path) == []
+def test_empty_nonfinite_and_wrong_count_vectors_are_rejected(tmp_path):
+    with pytest.raises(ValueError, match="wrong number"):
+        cached_embeddings(["one"], lambda texts: [], tmp_path)
+    with pytest.raises(ValueError, match="non-empty"):
+        cached_embeddings(["one"], lambda texts: [[]], tmp_path)
+    with pytest.raises(ValueError, match="finite"):
+        cached_embeddings(["one"], lambda texts: [[float("nan")]], tmp_path)
 
 
-def test_successful_embedding_cache_write_leaves_only_final_json_file(tmp_path):
-    text = "embedding cache temporary file cleanup regression"
+def test_memory_and_disk_caches_are_bounded(tmp_path):
+    store = EmbeddingStore(tmp_path, memory_entries=2, disk_entries=2)
+    texts = ["a", "b", "c"]
+    cached_embeddings(texts, lambda batch: fake_vectors(batch), tmp_path, store=store)
+    assert store.memory_size <= 2
+    assert store.memory_bytes <= 2 * 3 * 4
+    with sqlite3.connect(tmp_path / "embeddings.sqlite3") as conn:
+        count = conn.execute("SELECT COUNT(*) FROM embeddings").fetchone()[0]
+    assert count <= 2
 
-    cached_embeddings([text], lambda texts: [[1.0, 2.0]], tmp_path)
 
-    assert sorted(path.name for path in tmp_path.iterdir()) == [_cache_path(tmp_path, text).name]
+def test_concurrent_cache_use_does_not_corrupt_store(tmp_path):
+    errors = []
+
+    def worker():
+        try:
+            cached_embeddings(["same text", "other text"], lambda texts: fake_vectors(texts), tmp_path)
+        except Exception as exc:  # pragma: no cover - assertion below reports it
+            errors.append(exc)
+
+    threads = [threading.Thread(target=worker) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert errors == []
+    assert len(cached_embeddings(["same text"], lambda texts: fake_vectors(texts), tmp_path)) == 1
+
+
+def test_nonfinite_cache_blob_is_reembedded(tmp_path):
+    text = "nonfinite corrupt row"
+    cached_embeddings([text], lambda texts: fake_vectors(texts), tmp_path)
+    digest = digest_for(text)
+    with sqlite3.connect(tmp_path / "embeddings.sqlite3") as conn:
+        conn.execute("UPDATE embeddings SET vector = ? WHERE digest = ?", (sqlite3.Binary(b"\x00\x00\xc0\x7f" * 3), digest))
+    calls = []
+    vectors = cached_embeddings([text], lambda texts: calls.append(list(texts)) or fake_vectors(texts), tmp_path)
+    assert len(vectors) == 1
+    assert calls == [[text]]
+
+
+def test_partial_embedder_failure_reuses_committed_batches(tmp_path):
+    texts = [f"partial text {index}" for index in range(129)]
+    calls = []
+
+    def flaky_embedder(batch):
+        calls.append(list(batch))
+        if len(calls) == 2:
+            raise RuntimeError("provider stopped after the first batch")
+        return fake_vectors(batch)
+
+    with pytest.raises(RuntimeError, match="provider stopped"):
+        cached_embeddings(texts, flaky_embedder, tmp_path)
+    assert calls == [texts[:128], texts[128:]]
+
+    calls.clear()
+    vectors = cached_embeddings(texts, lambda batch: calls.append(list(batch)) or fake_vectors(batch), tmp_path)
+    assert len(vectors) == len(texts)
+    assert calls == [texts[128:]]
+
+
+def test_openai_embedder_sorts_out_of_order_rows_without_network(monkeypatch):
+    import httpx
+    import server.services.execution.embeddings as embeddings
+
+    requests = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"data": [
+                {"index": 1, "embedding": [0.0, 1.0]},
+                {"index": 0, "embedding": [1.0, 0.0]},
+            ]}
+
+    class FakeClient:
+        def __init__(self, timeout):
+            self.timeout = timeout
+
+        def post(self, url, headers, json, timeout):
+            requests.append((url, headers, json, timeout))
+            return FakeResponse()
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(httpx, "Client", FakeClient)
+    embeddings._CLIENT = None
+    try:
+        embedder = embeddings.openai_embedder()
+        assert embedder is not None
+        assert embedder(["first", "second"]) == [[1.0, 0.0], [0.0, 1.0]]
+    finally:
+        embeddings._CLIENT = None
+    assert requests[0][2] == {"model": embeddings.MODEL, "input": ["first", "second"]}
+
+
+def test_vectors_just_embedded_still_return_when_cache_bounds_evict_them(tmp_path):
+    store = EmbeddingStore(tmp_path, memory_entries=2, disk_entries=2)
+    vectors = cached_embeddings(["c", "a", "b"], lambda batch: fake_vectors(batch), tmp_path, store=store)
+    assert vectors == fake_vectors(["c", "a", "b"])
+    assert store.memory_size <= 2
