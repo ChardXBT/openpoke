@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import tempfile
 import threading
@@ -109,9 +110,49 @@ class Budget:
 
 @dataclass
 class Price:
-    prompt: float  # USD per token
+    prompt: float  # USD per uncached prompt token
     completion: float
     context: int
+    cache_read: float | None = None   # None: provider price unknown; conservative fallback uses prompt
+    cache_write: float | None = None
+
+
+def _nonnegative_int(value) -> int:
+    """Usage counter as an int; malformed, negative, bool and non-finite values count as zero."""
+    if isinstance(value, bool):
+        return 0
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0
+    if not math.isfinite(number) or number <= 0:
+        return 0
+    return int(number)
+
+
+def _valid_reported_cost(value) -> float | None:
+    """Provider-reported cost only when it is finite and non-negative."""
+    if isinstance(value, bool):
+        return None
+    try:
+        cost = float(value)
+    except (TypeError, ValueError):
+        return None
+    return cost if math.isfinite(cost) and cost >= 0 else None
+
+
+def _valid_cache_price(pricing: dict, *names: str) -> float | None:
+    for name in names:
+        raw = pricing.get(name)
+        if raw in (None, "") or isinstance(raw, bool):
+            continue
+        try:
+            price = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(price) and price >= 0:
+            return price
+    return None
 
 
 class Pricing:
@@ -122,7 +163,11 @@ class Pricing:
             for model in data:
                 p = model.get("pricing") or {}
                 self._prices[model["id"]] = Price(
-                    float(p.get("prompt") or 0), float(p.get("completion") or 0), int(model.get("context_length") or 0)
+                    float(p.get("prompt") or 0),
+                    float(p.get("completion") or 0),
+                    int(model.get("context_length") or 0),
+                    _valid_cache_price(p, "input_cache_read", "prompt_cache_read", "cached_prompt"),
+                    _valid_cache_price(p, "input_cache_write", "prompt_cache_write", "cache_creation"),
                 )
 
     def get(self, model: str) -> Price:
@@ -139,6 +184,8 @@ class LLMResult:
     latency_s: float
     cached_prompt_tokens: int = 0
     cache_creation_tokens: int = 0
+    uncached_prompt_tokens: int = 0
+    cache_cost_unknown: bool = False
 
 
 class _PooledTransport:
@@ -227,37 +274,59 @@ class LLMClient:
             latency = time.perf_counter() - started
             if status == 200 and body.get("choices"):
                 usage = body.get("usage") or {}
-
-                def usage_int(value) -> int:
-                    try:
-                        return int(value or 0)
-                    except (TypeError, ValueError):
-                        return 0
-
-                raw_details = usage.get("prompt_tokens_details") or usage.get("input_token_details") or {}
+                raw_details = usage.get("prompt_tokens_details") or usage.get("input_token_details") or usage.get("input_tokens_details") or {}
                 details = raw_details if isinstance(raw_details, dict) else {}
-                cached_tokens = usage_int(
-                    details.get("cached_tokens")
-                    or usage.get("cached_prompt_tokens")
-                    or usage.get("cache_read_input_tokens")
-                    or 0
-                )
-                creation_tokens = usage_int(
-                    usage.get("cache_creation_tokens") or usage.get("cache_creation_input_tokens") or 0
-                )
+
+                def usage_count(*names: str) -> int:
+                    for source in (details, usage):
+                        for name in names:
+                            value = source.get(name)
+                            if value is not None and not isinstance(value, bool):
+                                return _nonnegative_int(value)
+                    return 0
+
+                cached_tokens = usage_count("cached_tokens", "cache_read_input_tokens", "prompt_cache_read_tokens", "cached_prompt_tokens")
+                creation_tokens = usage_count("cache_creation_tokens", "cache_creation_input_tokens", "prompt_cache_creation_tokens")
                 if "input_tokens" in usage:
                     # Anthropic reports uncached input separately from cache reads/writes.
-                    prompt_tokens = usage_int(usage.get("input_tokens")) + cached_tokens + creation_tokens
+                    prompt_tokens = _nonnegative_int(usage.get("input_tokens")) + cached_tokens + creation_tokens
                 else:
-                    prompt_tokens = usage_int(usage.get("prompt_tokens"))
-                completion_tokens = usage_int(usage.get("completion_tokens") or usage.get("output_tokens"))
-                cost = usage.get("cost")
+                    prompt_tokens = _nonnegative_int(usage.get("prompt_tokens"))
+                inconsistent_cache_totals = cached_tokens + creation_tokens > prompt_tokens
+                if inconsistent_cache_totals:
+                    # Inconsistent usage is not a licence to undercharge: price every prompt token uncached.
+                    cached_tokens = creation_tokens = 0
+                uncached_tokens = prompt_tokens - cached_tokens - creation_tokens
+                completion_tokens = _nonnegative_int(usage.get("completion_tokens") or usage.get("output_tokens"))
+                cost = _valid_reported_cost(usage.get("cost"))
+                cache_unknown = False
                 if cost is None:
                     price = self.pricing.get(self.model)
-                    cost = prompt_tokens * price.prompt + completion_tokens * price.completion
+                    read_price = price.cache_read if price.cache_read is not None else price.prompt
+                    write_price = price.cache_write if price.cache_write is not None else price.prompt
+                    cache_unknown = (
+                        inconsistent_cache_totals
+                        or (cached_tokens > 0 and price.cache_read is None)
+                        or (creation_tokens > 0 and price.cache_write is None)
+                    )
+                    cost = (
+                        uncached_tokens * price.prompt
+                        + cached_tokens * read_price
+                        + creation_tokens * write_price
+                        + completion_tokens * price.completion
+                    )
                 self.budget.charge(float(cost))
-                return LLMResult(body["choices"][0].get("message") or {}, prompt_tokens, completion_tokens,
-                                 float(cost), latency, cached_tokens, creation_tokens)
+                return LLMResult(
+                    body["choices"][0].get("message") or {},
+                    prompt_tokens,
+                    completion_tokens,
+                    float(cost),
+                    latency,
+                    cached_tokens,
+                    creation_tokens,
+                    uncached_tokens,
+                    cache_unknown,
+                )
             text = json.dumps(body)[:400]
             if status == 402 or "insufficient_quota" in text or "credits" in text.lower() and status in (402, 403):
                 raise BudgetExceeded(f"{self.provider} credit exhausted: {text}")

@@ -84,6 +84,8 @@ async def measure(turns: int) -> tuple[dict, list[dict]]:
     rows = [asdict(result) for result in results]
     for row in rows:
         row.pop("message", None)
+        row.pop("uncached_prompt_tokens", None)
+        row.pop("cache_cost_unknown", None)
     return summarize(results), rows
 
 
