@@ -2,6 +2,13 @@
 
 Date: 2026-11-20. Branch verified: `agent-overload` @ `4a351e5` (PR #1).
 _Historical record of that commit. The suite has grown since (262 tests on `main`); the setup steps still apply._
+
+_Update 2026-12-02: `evals/harness/prompt_sizes.py` is now the committed generator for
+`evals/results/prompt_sizes.json`. The artifact is intended to track current code and is
+regenerated offline with `TEMP=/tmp/openpoke-prompt-sizes-temp python -m evals.harness.prompt_sizes`.
+The statements below about the missing generator describe the original 2026-11-20 verification
+commit only; they are not the current reproducibility status._
+
 Machine: fresh Linux (Ubuntu 24.04, kernel 6.1, 4 vCPU), Python 3.12.3, Node 22.23.5, npm 10.9.9.
 No API keys or tokens in the environment; `.env` was copied from `.env.example` with
 its placeholder values only. No LLM or paid API was called; nothing was spent.
@@ -10,8 +17,8 @@ its placeholder values only. No LLM or paid API was called; nothing was spent.
 pass, world generation is fast and deterministic, both committed reports regenerate
 identically from their `rows.jsonl`, every number in `JOURNAL.md` for the two dev runs
 matches the rows, the held-out hash recomputes, and the API server answers health.
-Gaps: the held-out run described in `JOURNAL.md` has no committed rows, so its numbers
-cannot be checked, and `prompt_sizes.json` has no committed generator script.
+Gaps at that commit: the held-out run described in `JOURNAL.md` has no committed rows, so its numbers
+cannot be checked, and `prompt_sizes.json` then had no committed generator script.
 The setup docs had four small problems, all fixed on this branch (see "Fixes").
 
 ## 1. README top section + `evals/README.md`, from scratch
@@ -89,8 +96,10 @@ wrong reuse, mean prompt tokens and total cost per setup × size. Both runs: 936
 **No numeric mismatch** between rows and any committed `summary.md`, `JOURNAL.md` or
 `docs/agent-overload.md`.
 
-Not regenerable: `evals/results/prompt_sizes.json` ("computed offline", commit `b2ac93f`)
-has no script or command in the repo that produces it.
+Not regenerable at the verification commit: `evals/results/prompt_sizes.json` ("computed offline",
+commit `b2ac93f`) had no script or command in the repo that produced it. This gap is closed for
+current code: `evals/harness/prompt_sizes.py` is the generator, and the committed artifact is
+meant to be regenerated whenever current prompt/world/setup code changes its output.
 
 ## 5. Held-out hash
 
@@ -121,7 +130,9 @@ with placeholder keys and logged no outbound calls.
 
 1. Commit the held-out run's `rows.jsonl` (`heldout-haiku`, and `heldout-haiku-scale` once
    it runs) so `JOURNAL.md:64-80` can be checked, or label that section as not yet reproducible.
-2. Commit the script or command that produced `evals/results/prompt_sizes.json`.
+2. Resolved since this verification: `evals/harness/prompt_sizes.py` is the committed generator
+   for `evals/results/prompt_sizes.json`; the artifact is a current-code generated artifact rather
+   than a frozen historical result.
 3. Fill in the `docs/agent-overload.md` Results section with the held-out headline when it exists.
 4. Optional: `pytest.ini` `addopts = -q` makes `pytest -q` hide the count line; I left it
    unchanged because it is test config.
