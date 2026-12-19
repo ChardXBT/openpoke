@@ -15,6 +15,33 @@ class OpenRouterError(RuntimeError):
     """Raised when the OpenRouter API returns an error response."""
 
 
+def extract_assistant_message(response: Any) -> Dict[str, Any]:
+    """Return the first assistant message after validating the response envelope."""
+    if not isinstance(response, dict):
+        raise OpenRouterError("LLM response malformed: top-level value must be an object")
+    choices = response.get("choices")
+    if not isinstance(choices, list) or not choices:
+        raise OpenRouterError("LLM response malformed: choices must be a non-empty list")
+    choice = choices[0]
+    if not isinstance(choice, dict):
+        raise OpenRouterError("LLM response malformed: first choice must be an object")
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        raise OpenRouterError("LLM response malformed: message must be an object")
+    tool_calls = message.get("tool_calls")
+    if tool_calls is not None:
+        if not isinstance(tool_calls, list) or any(not isinstance(tool_call, dict) for tool_call in tool_calls):
+            raise OpenRouterError("LLM response malformed: tool_calls must be a list of objects or null")
+        if any(not isinstance(tool_call.get("function"), dict) for tool_call in tool_calls):
+            raise OpenRouterError("LLM response malformed: tool_call function must be an object")
+    content = message.get("content")
+    if content is not None and not isinstance(content, str):
+        raise OpenRouterError("LLM response malformed: content must be a string or null")
+    if content is None and not tool_calls:
+        raise OpenRouterError("LLM response malformed: message must include content or tool_calls")
+    return message
+
+
 def _headers(*, api_key: Optional[str] = None) -> Dict[str, str]:
     settings = get_settings()
     key = (api_key or settings.llm_api_key or "").strip()
@@ -112,4 +139,4 @@ async def request_chat_completion(
     raise OpenRouterError("OpenRouter request failed: unknown error")
 
 
-__all__ = ["OpenRouterError", "request_chat_completion", "OpenRouterBaseURL"]
+__all__ = ["OpenRouterError", "extract_assistant_message", "request_chat_completion", "OpenRouterBaseURL"]

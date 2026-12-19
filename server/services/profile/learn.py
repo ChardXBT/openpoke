@@ -19,7 +19,7 @@ from typing import Any, Callable, Optional
 
 from ...config import get_settings
 from ...logging_config import logger
-from ...openrouter_client import request_chat_completion
+from ...openrouter_client import extract_assistant_message, request_chat_completion
 from .store import KINDS, ProfileStore, get_profile_store
 
 EXTRACT_SYSTEM = """You keep a small private profile of ONE person: the user of a personal assistant.
@@ -133,7 +133,7 @@ async def learn_from_message(
         response = await (complete or request_chat_completion)(
             model=settings.memory_model, messages=messages, system=system, max_tokens=500,
         )
-        reply = ((response.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        reply = extract_assistant_message(response).get("content") or ""
         written = apply_extraction(store, reply)
         if written:
             logger.info(f"profile: learned {written} change(s) from the user's message")

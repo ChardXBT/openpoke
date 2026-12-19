@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from .agent import ExecutionAgent
 from .tools import get_tool_schemas, get_tool_registry
 from ...config import get_settings
-from ...openrouter_client import request_chat_completion
+from ...openrouter_client import extract_assistant_message, request_chat_completion
 from ...logging_config import logger
 from ...services.execution import loops
 from ...services.execution.registry import get_agent_registry
@@ -73,10 +73,7 @@ class ExecutionAgentRuntime:
                     f"[{self.agent.name}] Requesting plan (iteration {iteration + 1})"
                 )
                 response = await self._make_llm_call(system_prompt, messages, with_tools=True)
-                assistant_message = response.get("choices", [{}])[0].get("message", {})
-
-                if not assistant_message:
-                    raise RuntimeError("LLM response did not include an assistant message")
+                assistant_message = extract_assistant_message(response)
 
                 raw_tool_calls = assistant_message.get("tool_calls", []) or []
                 parsed_tool_calls = self._extract_tool_calls(raw_tool_calls)
@@ -90,7 +87,10 @@ class ExecutionAgentRuntime:
                 messages.append(assistant_entry)
 
                 if not parsed_tool_calls:
-                    final_response = assistant_entry["content"] or "No action required."
+                    final_text = assistant_entry["content"]
+                    if not final_text.strip():
+                        raise RuntimeError("LLM response malformed: empty assistant content")
+                    final_response = final_text
                     break
 
                 for tool_call in parsed_tool_calls:
@@ -196,7 +196,11 @@ class ExecutionAgentRuntime:
         tool_calls: List[Dict[str, Any]] = []
 
         for tool in raw_tools:
-            function = tool.get("function", {})
+            if not isinstance(tool, dict):
+                continue
+            function = tool.get("function")
+            if not isinstance(function, dict):
+                continue
             name = function.get("name", "")
             args = function.get("arguments", "")
 
