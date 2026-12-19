@@ -8,6 +8,7 @@ type Sent = { to: string; subject: string; body: string; at: string };
 
 const POLL_MS = 2500;
 const NEW_FOR_MS = 8000;
+export const FETCH_TIMEOUT_MS = 10_000;
 const KINDS: [string, string][] = [
   ['person', 'People'],
   ['preference', 'Preferences'],
@@ -42,7 +43,7 @@ const factKey = (f: Fact) => `${f.subject}|${f.value}|${f.email ?? ''}`;
 
 async function getJson<T>(url: string): Promise<T | null> {
   try {
-    const res = await fetch(url, { cache: 'no-store' });
+    const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     return res.ok ? ((await res.json()) as T) : null;
   } catch {
     return null;
@@ -92,8 +93,16 @@ export function PokePanel() {
 
   const forget = useCallback(
     async (subject: string) => {
-      await fetch(`/api/me?subject=${encodeURIComponent(subject)}`, { method: 'DELETE' });
-      void refresh();
+      try {
+        await fetch(`/api/me?subject=${encodeURIComponent(subject)}`, {
+          method: 'DELETE',
+          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        });
+      } catch {
+        // Refresh even after a transient error or timeout so the panel reflects server state.
+      } finally {
+        void refresh();
+      }
     },
     [refresh],
   );
