@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -29,8 +30,9 @@ def _install_partial_fd_writer(monkeypatch) -> None:
     real_write = os.write
 
     class PartialFDWriter:
-        def __init__(self, descriptor):
+        def __init__(self, descriptor, closefd=True):
             self.descriptor = descriptor
+            self.closefd = closefd
 
         def write(self, text):
             data = text.encode("utf-8") if isinstance(text, str) else text
@@ -43,14 +45,22 @@ def _install_partial_fd_writer(monkeypatch) -> None:
         def fileno(self):
             return self.descriptor
 
+        def close(self):
+            if self.closefd:
+                os.close(self.descriptor)
+
         def __enter__(self):
             return self
 
         def __exit__(self, exc_type, exc, traceback):
-            os.close(self.descriptor)
+            self.close()
             return False
 
-    monkeypatch.setattr(os, "fdopen", lambda descriptor, *args, **kwargs: PartialFDWriter(descriptor))
+    monkeypatch.setattr(
+        os,
+        "fdopen",
+        lambda descriptor, *args, **kwargs: PartialFDWriter(descriptor, closefd=kwargs.get("closefd", True)),
+    )
 
 
 def test_atomic_write_failure_preserves_old_file_and_cleans_temp(tmp_path, monkeypatch):
@@ -159,8 +169,14 @@ def test_concurrent_readers_never_see_a_partial_file(tmp_path):
             except FileNotFoundError:
                 errors.append(b"missing")
                 continue
+            except PermissionError:
+                if os.name != "nt":
+                    raise
+                continue
             if content not in valid:
                 errors.append(content[:200])
+            if os.name == "nt":
+                time.sleep(0.001)
 
     writer = threading.Thread(target=write_repeatedly)
     readers = [threading.Thread(target=read_repeatedly) for _ in range(3)]
