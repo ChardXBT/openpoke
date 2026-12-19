@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import time
 import threading
 from collections import Counter
 
@@ -396,8 +398,13 @@ def test_atomic_json_write_concurrent_readers_never_see_partial_file(tmp_path):
                 value = json.loads(target.read_text(encoding="utf-8"))
                 if len(value) != width or len(set(value)) != 1:
                     errors.append(AssertionError("reader saw a partial vector"))
+            except PermissionError:
+                if os.name != "nt":
+                    raise
             except BaseException as exc:  # pragma: no cover - failure is asserted below
                 errors.append(exc)
+            if os.name == "nt":
+                time.sleep(0.001)
 
     threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader) for _ in range(2)]
     for thread in threads:
