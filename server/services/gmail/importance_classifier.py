@@ -112,13 +112,42 @@ async def classify_email_importance(email: ProcessedEmail) -> Optional[str]:
         )
         return None
 
-    choice = (response.get("choices") or [{}])[0]
-    message = choice.get("message") or {}
-    tool_calls = message.get("tool_calls") or []
+    if not isinstance(response, dict):
+        logger.warning(
+            "Importance classification returned a malformed response",
+            extra={"message_id": email.id},
+        )
+        return None
+
+    choices = response.get("choices")
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        logger.debug(
+            "Importance classification produced no usable choice",
+            extra={"message_id": email.id},
+        )
+        return None
+
+    message = choices[0].get("message")
+    if not isinstance(message, dict):
+        logger.debug(
+            "Importance classification produced no usable message",
+            extra={"message_id": email.id},
+        )
+        return None
+
+    tool_calls = message.get("tool_calls")
+    if not isinstance(tool_calls, list):
+        logger.debug(
+            "Importance classification produced no tool call",
+            extra={"message_id": email.id},
+        )
+        return None
 
     for tool_call in tool_calls:
-        function_block = tool_call.get("function") or {}
-        if function_block.get("name") != _TOOL_NAME:
+        if not isinstance(tool_call, dict):
+            continue
+        function_block = tool_call.get("function")
+        if not isinstance(function_block, dict) or function_block.get("name") != _TOOL_NAME:
             continue
 
         raw_arguments = function_block.get("arguments")
@@ -130,8 +159,15 @@ async def classify_email_importance(email: ProcessedEmail) -> Optional[str]:
             )
             return None
 
-        important = bool(arguments.get("important"))
+        important = arguments.get("important")
         summary = arguments.get("summary")
+
+        if not isinstance(important, bool):
+            logger.warning(
+                "Importance tool returned a non-boolean importance value",
+                extra={"message_id": email.id},
+            )
+            return None
 
         if not important:
             return None
@@ -161,9 +197,10 @@ def _coerce_arguments(raw: Any) -> Optional[Dict[str, Any]]:
         if not raw.strip():
             return {}
         try:
-            return json.loads(raw)
+            parsed = json.loads(raw)
         except json.JSONDecodeError:
             return None
+        return parsed if isinstance(parsed, dict) else None
     return None
 
 
