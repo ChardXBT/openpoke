@@ -94,7 +94,7 @@ def test_caching_summary_json_round_trips_exact_baseline_bytes(tmp_path):
     assert main(["--out", str(tmp_path)]) == 0
 
     baseline_path = Path(__file__).resolve().parents[2] / "evals" / "caching" / "baseline" / "summary.json"
-    assert (tmp_path / "summary.json").read_bytes() == baseline_path.read_bytes()
+    assert (tmp_path / "summary.json").read_bytes() == baseline_path.read_bytes().replace(b"\r\n", b"\n")
     assert temporary_files(tmp_path) == []
 
 

@@ -95,7 +95,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     summary, rows = asyncio.run(measure(args.turns))
     args.out.mkdir(parents=True, exist_ok=True)
     write_text_atomic(args.out / "summary.json", json.dumps(summary, indent=2) + "\n")
-    (args.out / "rows.json").write_text(json.dumps(rows, indent=2) + "\n", encoding="utf-8")
+    write_text_atomic(args.out / "rows.json", json.dumps(rows, indent=2) + "\n")
     print(json.dumps(summary, sort_keys=True))
     return 0
 

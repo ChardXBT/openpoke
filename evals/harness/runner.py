@@ -17,6 +17,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Optional
 
+from evals.harness.atomic_write import write_text_atomic
 from evals.harness.grade import answer_matches, extract_decision, grade, summarize
 from evals.harness.llm import Budget, BudgetExceeded, LLMClient, budget_for
 from evals.schema import Scenario, Setup, World
@@ -89,6 +90,35 @@ def scenario_digest(scenarios: list[Scenario]) -> str:
 
     blob = json.dumps([asdict(s) for s in scenarios], sort_keys=True, ensure_ascii=False).encode("utf-8")
     return hashlib.sha256(blob).hexdigest()
+
+
+def _sample_scenarios(scenarios: list[Scenario], sample: int) -> list[Scenario]:
+    """Evenly spaced subset; when the size permits, one per family plus evenly spaced fillers."""
+    if sample <= 0 or not scenarios:
+        return []
+    if sample >= len(scenarios):
+        return list(scenarios)
+
+    step = len(scenarios) / sample
+    spaced_indexes = [int(i * step) for i in range(sample)]
+    first_by_family: dict[int, int] = {}
+    for index, scenario in enumerate(scenarios):
+        first_by_family.setdefault(scenario.family, index)
+
+    if sample < len(first_by_family):
+        return [scenarios[index] for index in spaced_indexes]
+
+    required = set(first_by_family.values())
+    filler_count = sample - len(required)
+    candidates = [index for index in spaced_indexes if index not in required]
+    if filler_count == 0:
+        fillers = []
+    elif filler_count == len(candidates):
+        fillers = candidates
+    else:
+        filler_step = len(candidates) / filler_count
+        fillers = [candidates[int(i * filler_step)] for i in range(filler_count)]
+    return [scenarios[index] for index in sorted(required | set(fillers))]
 
 
 def heldout2_check(scenarios: list[Scenario], model: str, setups: list[str], sizes: list[int]) -> Optional[str]:
@@ -239,6 +269,8 @@ async def run(
     scenario_factory: Optional[Callable[[World], list[Scenario]]] = None,
     log: Callable[[str], None] = print,
 ) -> Path:
+    if sample is not None and sample <= 0:
+        raise ValueError("sample size must be positive")
     if world_factory is None or scenario_factory is None:
         from evals.world.generate import build_world
         from evals.world.scenarios import build_scenarios
@@ -271,6 +303,9 @@ async def run(
                        "cost_usd": 0.0, "latency_s": 0.0}
             async with lock:
                 rows.append(row)
+                # Append rows incrementally for crash recovery. report.load_rows and
+                # results.assemble._rows raise JSONDecodeError on a corrupt nonblank final
+                # line rather than skipping it; trimming the partial line recovers prior rows.
                 with rows_path.open("a", encoding="utf-8") as fh:
                     fh.write(json.dumps(row, default=str) + "\n")
 
@@ -293,18 +328,18 @@ async def run(
         scenarios = [s for s in all_scenarios if not families or s.family in families]
         if limit:
             scenarios = scenarios[:limit]
-        if sample and sample < len(scenarios):
-            # Evenly spaced across the list (which is ordered by family), so every family is
-            # represented; --limit takes the first N and covers only the first families.
-            step = len(scenarios) / sample
-            scenarios = [scenarios[int(i * step)] for i in range(sample)]
+        if sample is not None and sample < len(scenarios):
+            # The input is ordered by family; --limit takes the first N and covers only the
+            # first families, while --sample keeps spacing across the whole list and covers
+            # every family once the requested size is at least the family count.
+            scenarios = _sample_scenarios(scenarios, sample)
         log(f"size {size}: {len(scenarios)} scenarios x {len(setups)} setups x {reps} reps")
         tasks = [one(setup, world, s, rep) for setup in setups for s in scenarios for rep in range(reps)]
         await asyncio.gather(*tasks)
         if stop.is_set():
             break
     summary = summarize(rows)
-    (out / "summary.json").write_text(json.dumps(summary, indent=2, default=str), encoding="utf-8")
+    write_text_atomic(out / "summary.json", json.dumps(summary, indent=2, default=str), encoding="utf-8")
     log(f"done in {time.time() - started:.0f}s, {len(rows)} rows, spent ${client.budget.spent():.4f} this run")
     for key, s in summary.items():
         log(f"{key:<60} n={s['n']:<4} acc={s['accuracy']:.3f} ci=({s['accuracy_ci'][0]:.2f},{s['accuracy_ci'][1]:.2f}) "
@@ -322,12 +357,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--reps", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=8)
     parser.add_argument("--limit", type=int, default=None)
-    parser.add_argument("--sample", type=int, default=None, help="evenly spaced subset covering every family")
+    parser.add_argument("--sample", type=int, default=None,
+                        help="evenly spaced subset covering every family when the sample size permits")
     parser.add_argument("--families", default="")
     parser.add_argument("--max-usd", type=float, default=5.0, help="cap for this run (the provider ledger cap still applies)")
     parser.add_argument("--max-tokens", type=int, default=1024)
     parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
+    if args.sample is not None and args.sample <= 0:
+        parser.error("--sample must be positive")
 
     run_dir = Path(args.out)
     budget = MultiBudget([budget_for(args.model), Budget(args.max_usd, run_dir / "ledger.json")])
@@ -336,7 +374,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     families = {int(f) for f in args.families.split(",") if f.strip()} or None
     sizes = [int(s) for s in args.sizes.split(",") if s.strip()]
     (run_dir).mkdir(parents=True, exist_ok=True)
-    (run_dir / "config.json").write_text(json.dumps(vars(args), indent=2), encoding="utf-8")
+    write_text_atomic(run_dir / "config.json", json.dumps(vars(args), indent=2), encoding="utf-8")
     asyncio.run(run(setups, args.split, sizes, client, run_dir, reps=args.reps, concurrency=args.concurrency,
                     limit=args.limit, families=families, sample=args.sample))
     return 0
