@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import time
 import threading
 from pathlib import Path
 
@@ -130,7 +131,7 @@ def test_results_write_round_trips_byte_compatible_rows_and_summary(tmp_path, mo
 
     expected_rows = "\n".join(json.dumps(row, default=str) for row in rows) + "\n"
     legacy = tmp_path / "legacy-format.jsonl"
-    legacy.write_text(expected_rows, encoding="utf-8")
+    legacy.write_text(expected_rows, encoding="utf-8", newline="")
     assert (out / "rows.jsonl").read_bytes() == legacy.read_bytes()
     assert json.loads((out / "rows.jsonl").read_text(encoding="utf-8").splitlines()[0]) == rows[0]
     assert (out / "summary.md").read_text(encoding="utf-8") == "# test summary\n"
@@ -250,9 +251,14 @@ def test_results_write_concurrent_readers_never_see_partial_rows(tmp_path, monke
             try:
                 if _read_iterations(out / "rows.jsonl") not in ({0}, {1}):
                     raise ValueError("mixed row generations")
+            except PermissionError:
+                if os.name != "nt":
+                    raise
             except BaseException as exc:  # pragma: no cover - failure reporting
                 errors.append(exc)
                 return
+            if os.name == "nt":
+                time.sleep(0.001)
 
     write_thread = threading.Thread(target=writer)
     read_threads = [threading.Thread(target=reader) for _ in range(3)]

@@ -23,7 +23,7 @@ def write_text_atomic(path: Path, content: str, *, encoding: str = "utf-8") -> N
         # Retain ownership of the raw descriptor until the text wrapper is
         # finished. A failed or interrupted wrapper setup cannot steal it.
         try:
-            handle = os.fdopen(descriptor, "w", encoding=encoding, closefd=False)
+            handle = os.fdopen(descriptor, "w", encoding=encoding, newline="", closefd=False)
             try:
                 handle.write(content)
                 handle.flush()
