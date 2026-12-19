@@ -23,12 +23,21 @@ def one_per_family(scenarios):
     return representatives
 
 
-out = {}
-for size in (30, 200, 1000, 5000, 20000):
-    w = build_world(size, 2); sc = one_per_family(build_scenarios(w))
-    for name in ("b0", "b1", "b2-lexical", "ours"):
-        setup = make_setup(name)
-        chars = [setup.prepare(w, s, Path(tempfile.gettempdir())).prompt_chars for s in sc]
-        out[f"{name}|{size}"] = round(statistics.fmean(chars) / 3.5)
-        print(f"{name:<11} {size:>6}  ~{out[f'{name}|{size}']:>8,} tokens per call (first call, estimated)", flush=True)
-Path("evals/results/prompt_sizes.json").write_text(json.dumps(out, indent=2))
+def write_prompt_sizes(text, path):
+    path.write_text(text, encoding="utf-8", newline="")
+
+
+def main():
+    out = {}
+    for size in (30, 200, 1000, 5000, 20000):
+        w = build_world(size, 2); sc = one_per_family(build_scenarios(w))
+        for name in ("b0", "b1", "b2-lexical", "ours"):
+            setup = make_setup(name)
+            chars = [setup.prepare(w, s, Path(tempfile.gettempdir())).prompt_chars for s in sc]
+            out[f"{name}|{size}"] = round(statistics.fmean(chars) / 3.5)
+            print(f"{name:<11} {size:>6}  ~{out[f'{name}|{size}']:>8,} tokens per call (first call, estimated)", flush=True)
+    write_prompt_sizes(json.dumps(out, indent=2), Path("evals/results/prompt_sizes.json"))
+
+
+if __name__ == "__main__":
+    main()
