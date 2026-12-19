@@ -28,13 +28,13 @@ def _slugify(name: str) -> str:
 def _encode_payload(payload: str) -> str:
     """Encode payload for storage."""
     normalized = payload.replace("\r\n", "\n").replace("\r", "\n")
-    collapsed = normalized.replace("\n", "\\n")
-    return escape(collapsed, quote=False)
+    escaped = escape(normalized, quote=False).replace("\\", "&#92;")
+    return escaped.replace("\n", "\\n")
 
 
 def _decode_payload(payload: str) -> str:
     """Decode payload from storage."""
-    return unescape(payload).replace("\\n", "\n")
+    return unescape(payload.replace("\\n", "\n"))
 
 
 _ATTR_PATTERN = re.compile(r"(\w+)\s*=\s*\"([^\"]*)\"")
@@ -131,7 +131,8 @@ class ExecutionAgentLogStore:
         path = self._log_path(agent_name)
         with self._lock_for(agent_name):
             try:
-                lines = path.read_text(encoding="utf-8").splitlines()
+                # Text mode normalizes CRLF; other Unicode separators belong to the payload.
+                lines = path.read_text(encoding="utf-8").split("\n")
             except FileNotFoundError:
                 lines = []
             except Exception as exc:
