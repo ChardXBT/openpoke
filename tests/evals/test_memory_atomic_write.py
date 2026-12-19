@@ -151,7 +151,7 @@ def test_concurrent_readers_never_see_a_partial_file(tmp_path):
     first = json.dumps({"value": "first", "padding": "x" * 3000}, indent=2)
     second = json.dumps({"value": "second", "padding": "y" * 1800}, indent=2)
     valid = {first.encode("utf-8"), second.encode("utf-8")}
-    target.write_text(first, encoding="utf-8")
+    target.write_text(first, encoding="utf-8", newline="")
     stop = threading.Event()
     errors = []
 
