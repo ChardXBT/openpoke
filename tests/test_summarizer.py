@@ -115,8 +115,8 @@ def test_summarize_conversation_merges_only_the_due_batch_and_preserves_tail(tmp
     assert call["system"].startswith("You are the assistant's chief-of-staff memory curator")
     content = call["messages"][0]["content"]
     assert "Previous summary: user likes tea" in content
-    assert "[1] user message: (empty)" in content
-    assert "[2] agent message: Meet 小林 tomorrow\\nBring café menu" not in content
+    assert "[1] user message (" in content and "): (empty)" in content
+    assert "[2] agent message (" not in content or "Meet 小林 tomorrow\\nBring café menu" not in content
     assert "Meet 小林 tomorrow\nBring café menu" in content
     assert "already summarized" not in content
     assert "tail context" not in content
