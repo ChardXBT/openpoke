@@ -5,6 +5,16 @@ export type Settings = {
   timezone: string;
 };
 
+export const GMAIL_FETCH_TIMEOUT_MS = 15_000;
+
+function formatGmailError(error: unknown, fallback: string): string {
+  if (error instanceof Error) {
+    if (error.name === 'TimeoutError' || error.name === 'AbortError') return 'Request timed out. Please try again.';
+    return error.message || fallback;
+  }
+  return fallback;
+}
+
 type StorageOperation = 'read' | 'mutation';
 
 function isExpectedLocalStorageError(error: unknown, operation: StorageOperation): error is DOMException {
@@ -235,6 +245,7 @@ export default function SettingsModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId }),
+        signal: AbortSignal.timeout(GMAIL_FETCH_TIMEOUT_MS),
       });
       const data = await resp.json().catch(() => ({}));
       if (!resp.ok || !data?.ok) {
@@ -261,7 +272,7 @@ export default function SettingsModal({
         setGmailStatusMessage('Connection initiated. Refresh status once authorization completes.');
       }
     } catch (e: any) {
-      setGmailStatusMessage(e?.message || 'Failed to connect Gmail');
+      setGmailStatusMessage(formatGmailError(e, 'Failed to connect Gmail'));
     } finally {
       setConnectingGmail(false);
     }
@@ -285,6 +296,7 @@ export default function SettingsModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, connectionRequestId }),
+        signal: AbortSignal.timeout(GMAIL_FETCH_TIMEOUT_MS),
       });
       const data = await resp.json().catch(() => ({}));
 
@@ -333,7 +345,7 @@ export default function SettingsModal({
       setGmailConnected(false);
       setGmailProfile(null);
       setGmailEmail('');
-      setGmailStatusMessage(e?.message || 'Failed to check Gmail status');
+      setGmailStatusMessage(formatGmailError(e, 'Failed to check Gmail status'));
     } finally {
       setIsRefreshingGmail(false);
     }
@@ -354,6 +366,7 @@ export default function SettingsModal({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, connectionRequestId }),
+        signal: AbortSignal.timeout(GMAIL_FETCH_TIMEOUT_MS),
       });
       const data = await resp.json().catch(() => ({}));
 
@@ -373,7 +386,7 @@ export default function SettingsModal({
         'localStorage cleanup during Gmail disconnect',
       );
     } catch (e: any) {
-      setGmailStatusMessage(e?.message || 'Failed to disconnect Gmail');
+      setGmailStatusMessage(formatGmailError(e, 'Failed to disconnect Gmail'));
     } finally {
       setIsDisconnecting(false);
     }
