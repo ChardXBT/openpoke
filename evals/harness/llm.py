@@ -43,7 +43,7 @@ def _write_text_atomic(path: Path, content: str) -> None:
     temporary = Path(temporary_name)
     try:
         try:
-            handle = os.fdopen(descriptor, "w", encoding="utf-8")
+            handle = os.fdopen(descriptor, "w", encoding="utf-8", newline="")
         except Exception:
             os.close(descriptor)
             raise

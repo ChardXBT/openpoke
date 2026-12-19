@@ -1,6 +1,8 @@
 import asyncio
 import json
+import os
 import threading
+import time
 
 import pytest
 
@@ -224,8 +226,13 @@ def test_atomic_ledger_write_concurrent_readers_never_see_partial_file(tmp_path)
                 expected = str(int(value["spent_usd"])) * width
                 if value["pad"] != expected or int(value["calls"]) != int(value["spent_usd"]):
                     errors.append(AssertionError("reader saw a partial ledger"))
+            except PermissionError:
+                if os.name != "nt":
+                    raise
             except BaseException as exc:  # pragma: no cover - failure is asserted below
                 errors.append(exc)
+            if os.name == "nt":
+                time.sleep(0.001)
 
     threads = [threading.Thread(target=writer)] + [threading.Thread(target=reader) for _ in range(2)]
     for thread in threads:
