@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import pytest
 
 from evals.world import build_scenarios, build_world
-from evals.world.generate import CORE_AGENT_COUNT, NOW, RESERVED_TERMS, main, name_key
+from evals.world.generate import CORE_AGENT_COUNT, CORE_IDS, NOW, RESERVED_TERMS, main, name_key
 
 _OPEN_STATES = {"running", "waiting_on_user", "waiting_on_others", "scheduled"}
 _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
@@ -325,3 +325,30 @@ def test_pair_histories_do_not_single_out_one_item():
                 continue
             last_poke = [t for t in scenario.history if t.role == "poke"][-1].text
             assert last_poke.startswith(("Both", "Sent both", "Two")), (scenario.id, last_poke)
+
+
+def test_true_ambiguity_mismatched_states_raise_value_error():
+    from evals.world.scenarios import _CASES, _Ctx, _true_ambiguity
+
+    world = build_world(CORE_AGENT_COUNT, 1)
+    first, second, message = _CASES["dev"][4][0]
+    world.agents[CORE_IDS[second] - 1].state = "done"
+    ctx = _Ctx(world, "dev")
+
+    with pytest.raises(ValueError, match="same state"):
+        _true_ambiguity(ctx, 1, (first, second, message))
+
+
+@pytest.mark.parametrize("minutes_before", [7, 6])
+def test_repeat_reference_other_not_before_cutoff_raises_value_error(minutes_before):
+    from evals.world.generate import iso
+    from evals.world.scenarios import _CASES, _Ctx, _repeat_reference
+
+    world = build_world(CORE_AGENT_COUNT, 1)
+    case = _CASES["dev"][10][0]
+    key, other = case[:2]
+    ctx = _Ctx(world, "dev")
+    world.agents[CORE_IDS[other] - 1].last_active_at = iso(ctx.at(key) - timedelta(minutes=minutes_before))
+
+    with pytest.raises(ValueError, match="already exist"):
+        _repeat_reference(ctx, 1, case)

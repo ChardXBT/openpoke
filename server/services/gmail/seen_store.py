@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Deque, Iterable, List, Optional, Set
 
 from ...logging_config import logger
+from ..atomic_write import write_text_atomic
+from ..tenancy import current_namespace, data_root, multi_tenant_enabled, scoped_data_dir
 
 
 class GmailSeenStore:
@@ -106,9 +108,8 @@ class GmailSeenStore:
 
     def _persist_locked(self) -> None:
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
             payload = list(self._entries)
-            self._path.write_text(json.dumps(payload), encoding="utf-8")
+            write_text_atomic(self._path, json.dumps(payload))
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning(
                 "Failed to persist Gmail seen-store",
@@ -116,4 +117,27 @@ class GmailSeenStore:
             )
 
 
-__all__ = ["GmailSeenStore"]
+def _seen_path() -> Path:
+    return scoped_data_dir(data_root()) / "gmail_seen.json"
+
+
+_seen_store: Optional[GmailSeenStore] = None
+_tenant_seen_stores: dict[str, GmailSeenStore] = {}
+_seen_lock = threading.Lock()
+
+
+def get_gmail_seen_store(max_entries: int = 300) -> GmailSeenStore:
+    """Return the legacy seen store or the current tenant's isolated copy."""
+    global _seen_store
+    with _seen_lock:
+        if multi_tenant_enabled():
+            namespace = current_namespace()
+            if namespace not in _tenant_seen_stores:
+                _tenant_seen_stores[namespace] = GmailSeenStore(_seen_path(), max_entries)
+            return _tenant_seen_stores[namespace]
+        if _seen_store is None:
+            _seen_store = GmailSeenStore(_seen_path(), max_entries)
+        return _seen_store
+
+
+__all__ = ["GmailSeenStore", "get_gmail_seen_store"]

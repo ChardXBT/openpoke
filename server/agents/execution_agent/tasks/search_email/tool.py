@@ -42,7 +42,6 @@ ERROR_ITERATION_LIMIT = "Email search orchestrator exceeded iteration limit"
 
 
 _COMPLETION_TOOL_SCHEMA = get_completion_schema()
-_LOG_STORE = get_execution_agent_logs()
 _EMAIL_CLEANER = EmailTextCleaner(max_url_length=40)
 
 
@@ -50,7 +49,7 @@ _EMAIL_CLEANER = EmailTextCleaner(max_url_length=40)
 def _create_error_response(call_id: str, query: Optional[str], error: str) -> Tuple[str, str]:
     """Create standardized error response for tool calls."""
     result = EmailSearchToolResult(status="error", query=query, error=error)
-    return (call_id, _safe_json_dumps(result.model_dump(exclude_none=True)))
+    return (call_id, _safe_json_dumps(result.model_dump(mode="json", exclude_none=True)))
 
 
 # Create standardized success response for tool calls
@@ -257,7 +256,7 @@ async def _execute_tool_calls(
                 emails=emails,
                 composio_user_id=composio_user_id,
             )
-            response_data = result_model.model_dump(exclude_none=True)
+            response_data = result_model.model_dump(mode="json", exclude_none=True)
             
             if result_model.status == "success":
                 count = result_model.result_count or 0
@@ -306,7 +305,7 @@ async def _perform_search(
         "metadata_headers": ["From", "To", "Subject", "Date"],  # Ensure we get key headers
     }
 
-    _LOG_STORE.record_action(
+    get_execution_agent_logs().record_action(
         TASK_TOOL_NAME,
         description=f"{TASK_TOOL_NAME} search | query={query} | max_results={max_results}",
     )
@@ -367,7 +366,7 @@ def _build_response(
     
     payload = TaskEmailSearchPayload(emails=selected_emails)
     
-    _LOG_STORE.record_action(
+    get_execution_agent_logs().record_action(
         TASK_TOOL_NAME,
         description=(
             f"{TASK_TOOL_NAME} completed | queries={len(unique_queries)} "
@@ -375,7 +374,7 @@ def _build_response(
         ),
     )
     
-    return [email.model_dump(exclude_none=True) for email in payload.emails]
+    return [email.model_dump(mode="json", exclude_none=True) for email in payload.emails]
 
 
 def _extract_assistant_message(response: Dict[str, Any]) -> Dict[str, Any]:

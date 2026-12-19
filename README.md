@@ -35,7 +35,9 @@ already in the system.
   Open items track how busy you are, not how long you've used Poke (Little's Law: about 60 items
   for 30 tasks a day that take 2 days).
 - **Resolves references in code.** Thread ids, draft ids, contacts, aliases learned from your
-  answers, and "the one Poke just showed you" settle most references before the model guesses. An
+  clarifications, and "the one Poke just showed you" settle most references before the model guesses;
+  exact ids always outrank semantic matches. Optional OpenAI embeddings add semantic recall for
+  paraphrases when `OPENAI_API_KEY` is set; without a key search stays lexical. An
   incoming reply wakes the agent that owns its thread, and closes the item that was waiting on it.
 - **Asks when it's truly ambiguous.** An irreversible step on an ambiguous reference is refused
   until you choose. Work that another agent owns is redirected to it, and look-alike new work is
@@ -107,7 +109,7 @@ You need Python 3.10+, Node 18+ and one model key: OpenRouter, OpenAI, or Anthro
 ```bash
 git clone https://github.com/ChardXBT/openpoke && cd openpoke
 python3 -m venv .venv && source .venv/bin/activate      # Windows: .\.venv\Scripts\Activate.ps1
-pip install -r server/requirements.txt
+pip install -r server/requirements.txt -r evals/requirements.txt pytest
 npm install --prefix web
 cp .env.example .env    # add OPENROUTER_API_KEY, or OPENPOKE_PROVIDER=openai + OPENAI_API_KEY
 echo "OPENPOKE_FAKE_GMAIL=1" >> .env     # a local demo inbox: nothing is ever sent
@@ -133,7 +135,9 @@ python -m evals.memory.run --models openai:gpt-6-luna --out evals/runs/memory-tr
 
 - The API listened on every network interface with CORS `*` and no auth, so anyone on your Wi‑Fi,
   or any web page you had open, could make it read and send your email. It now listens on
-  `127.0.0.1` and accepts browser calls only from the web app.
+  `127.0.0.1`, accepts browser calls only from the web app, and requires a single owner token on
+  every `/api/v1` route except health. The token is generated into `.env` on first server start and
+  the Next.js server sends it server-side, so it never enters the browser bundle.
 - Two runs on the same agent interleaved and could double-send. Runs on one agent are now serialized.
 - Execution agents replayed their whole history on every call. Now it's the last 20 requests.
 - OpenPoke didn't start on Windows (`fcntl`), and its configured model had been retired.
