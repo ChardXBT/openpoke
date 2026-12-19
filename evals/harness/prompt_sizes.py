@@ -11,6 +11,7 @@ from pathlib import Path
 from evals.world.generate import build_world
 from evals.world.scenarios import build_scenarios
 from evals.harness.runner import make_setup
+from evals.harness.atomic_write import write_text_atomic
 
 
 def one_per_family(scenarios):
@@ -24,7 +25,7 @@ def one_per_family(scenarios):
 
 
 def write_prompt_sizes(text, path):
-    path.write_text(text, encoding="utf-8", newline="")
+    write_text_atomic(path, text, encoding="utf-8")
 
 
 def main():

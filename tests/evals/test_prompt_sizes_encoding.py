@@ -1,21 +1,22 @@
 import json
 import locale
-from pathlib import Path
+import os
 
 
 def test_write_prompt_sizes_uses_utf8_for_unicode(monkeypatch, tmp_path):
     monkeypatch.delenv("PYTHONIOENCODING", raising=False)
     monkeypatch.setattr(locale, "getpreferredencoding", lambda do_setlocale=True: "cp1252")
-    real_write_text = Path.write_text
+    real_fdopen = os.fdopen
     seen_encodings = []
 
-    def windows_write_text(path, data, encoding=None, errors=None, newline=None):
-        seen_encodings.append(encoding)
+    def spy_fdopen(fd, mode="r", *args, **kwargs):
+        seen_encodings.append(kwargs.get("encoding"))
         fallback = locale.getpreferredencoding(False)
-        return real_write_text(path, data, encoding=encoding if encoding is not None else fallback,
-                               errors=errors, newline=newline)
+        if kwargs.get("encoding") is None:
+            kwargs["encoding"] = fallback
+        return real_fdopen(fd, mode, *args, **kwargs)
 
-    monkeypatch.setattr(Path, "write_text", windows_write_text)
+    monkeypatch.setattr(os, "fdopen", spy_fdopen)
 
     from evals.harness.prompt_sizes import write_prompt_sizes
 
