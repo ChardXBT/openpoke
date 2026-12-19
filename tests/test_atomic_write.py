@@ -1,6 +1,7 @@
 import io
 import json
 import os
+import time
 import threading
 from pathlib import Path
 
@@ -126,9 +127,14 @@ def test_atomic_write_concurrent_readers_never_see_partial_json(tmp_path):
                 values = json.loads(target.read_text(encoding="utf-8"))
                 assert len(values) == width
                 assert len(set(values)) == 1
+            except PermissionError:
+                if os.name != "nt":
+                    raise
             except BaseException as exc:  # pragma: no cover - failure reporting
                 errors.append(exc)
                 return
+            if os.name == "nt":
+                time.sleep(0.001)
 
     write_thread = threading.Thread(target=writer)
     readers = [threading.Thread(target=reader) for _ in range(3)]
