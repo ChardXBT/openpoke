@@ -1,0 +1,14 @@
+[
+  {"id": "otp-login", "subject": "Your login code", "sender": "security@example.com", "body": "Your one-time code is 448291. It expires in 10 minutes.", "important": true},
+  {"id": "interview-move", "subject": "Interview time changed", "sender": "Ada Lovelace <ada@example.com>", "body": "Can you confirm the new time tomorrow at 3pm?", "important": true},
+  {"id": "meeting-cancel", "subject": "Standup cancelled today", "sender": "Sam <sam@example.com>", "body": "I have to cancel today's standup. Please skip the call.", "important": true},
+  {"id": "invoice-overdue", "subject": "Invoice 1042 overdue", "sender": "billing@northwind.example", "body": "Invoice 1042 is overdue. Please pay by Friday.", "important": true},
+  {"id": "flight-change", "subject": "Flight AC123 schedule change", "sender": "Air Canada <notice@example.com>", "body": "Your flight is delayed by 4 hours. Reply if you need to rebook.", "important": true},
+  {"id": "newsletter", "subject": "This week in gardening", "sender": "news@example.com", "body": "Five tomato tips and a weekend sale on pots.", "important": false},
+  {"id": "receipt", "subject": "Your receipt from Corner Cafe", "sender": "receipts@example.com", "body": "Thanks for your purchase. Total $12.40.", "important": false},
+  {"id": "promo", "subject": "50% off shoes this weekend", "sender": "deals@example.com", "body": "Limited time offer. Shop now.", "important": false},
+  {"id": "shipping", "subject": "Your package is out for delivery", "sender": "ship@example.com", "body": "Tracking update: out for delivery today.", "important": false},
+  {"id": "social", "subject": "Jordan commented on your photo", "sender": "social@example.com", "body": "Jordan left a comment.", "important": false},
+  {"id": "lunch-reply", "subject": "Re: Lunch Thursday?", "sender": "Alice Chen <alice@example.com>", "body": "12:30 works. See you then.", "important": true},
+  {"id": "calendar-fyi", "subject": "Weekly digest", "sender": "digest@example.com", "body": "Here is a summary of newsletters you missed.", "important": false}
+]
