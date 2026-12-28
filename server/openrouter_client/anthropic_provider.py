@@ -127,6 +127,13 @@ async def anthropic_chat_completion(
     }
     if not params["system"]:
         params.pop("system")
+    else:
+        # Stable system text is the first cache breakpoint Anthropic can reuse.
+        params["system"] = [{
+            "type": "text",
+            "text": params["system"],
+            "cache_control": {"type": "ephemeral"},
+        }]
     converted_tools = _tools(tools)
     if converted_tools:
         params["tools"] = converted_tools

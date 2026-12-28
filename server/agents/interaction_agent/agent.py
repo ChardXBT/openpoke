@@ -49,24 +49,29 @@ def prepare_message_with_history(
     ctx: Optional[TurnContext] = None,
 ) -> List[Dict[str, str]]:
     """Compose a message that bundles history, the agents view, and the latest turn."""
-    sections: List[str] = [_render_conversation_history(transcript)]
-
     if _reference_mode():
+        # Cache-friendly order: slowly changing profile and working set first, then
+        # conversation, then the turn-specific related/hint/current-message blocks.
         context = ctx or current_turn.get() or build_turn_context(latest_text, transcript, message_type, event)
-        sections.extend(_render_reference_sections(latest_text, message_type, context))
+        stable, turn_specific = _render_reference_sections(latest_text, message_type, context)
+        sections = [*stable, _render_conversation_history(transcript), *turn_specific]
     else:
-        sections.append(f"<active_agents>\n{_render_active_agents()}\n</active_agents>")
+        sections = [
+            _render_conversation_history(transcript),
+            f"<active_agents>\n{_render_active_agents()}\n</active_agents>",
+        ]
 
     sections.append(_render_current_turn(latest_text, message_type))
     return [{"role": "user", "content": "\n\n".join(sections)}]
 
 
-def _render_reference_sections(latest_text: str, message_type: str, ctx: TurnContext) -> List[str]:
+def _render_reference_sections(latest_text: str, message_type: str, ctx: TurnContext) -> tuple[List[str], List[str]]:
     reg = get_agent_registry()
     now = reg.clock()
     agents_text, shown = build_working_set(reg, now)
-    out = [f"<about_user>\n{escape(get_profile_store().render_block(latest_text), quote=False)}\n</about_user>",
-           f"<agents>\n{agents_text}\n</agents>"]
+    stable = [f"<about_user>\n{escape(get_profile_store().render_block(latest_text), quote=False)}\n</about_user>",
+              f"<agents>\n{agents_text}\n</agents>"]
+    turn_specific: List[str] = []
 
     query = latest_text
     if ctx.event is not None:
@@ -78,12 +83,12 @@ def _render_reference_sections(latest_text: str, message_type: str, ctx: TurnCon
             if hit.agent.id not in skip
         ][:MAX_RELATED]
         if related:
-            out.append("<related_agents>\n" + "\n".join(format_card(reg, r, now) for r in related) + "\n</related_agents>")
+            turn_specific.append("<related_agents>\n" + "\n".join(format_card(reg, r, now) for r in related) + "\n</related_agents>")
 
     hint = render_hint(reg, ctx.resolution)
     if hint:
-        out.append(f"<routing_hint>\n{escape(hint, quote=False)}\n</routing_hint>")
-    return out
+        turn_specific.append(f"<routing_hint>\n{escape(hint, quote=False)}\n</routing_hint>")
+    return stable, turn_specific
 
 
 # Format conversation transcript into XML tags for LLM context

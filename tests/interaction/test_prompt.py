@@ -28,6 +28,10 @@ def test_reference_message_has_agents_hint_and_related(routing):
     assert "<related_agents>\n#4 Japan visa paperwork · archived, done" in content
     assert content.rstrip().endswith("<new_user_message>\nany news on the japan visa?\n</new_user_message>")
     assert "<active_agents>" not in content
+    assert content.index("<about_user>") < content.index("<agents>") < content.index("<conversation_history>")
+    assert content.index("<conversation_history>") < content.index("<related_agents>")
+    assert content.index("<related_agents>") < content.index("<routing_hint>")
+    assert content.index("<routing_hint>") < content.index("<new_user_message>")
 
 
 def test_event_turn_resolves_and_uses_event_for_related(routing):
