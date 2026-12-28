@@ -17,6 +17,7 @@ schemas, a live model, Gmail stubbed, one isolated in-memory world copy per scen
 | `harness/grade.py` | Decision extraction, outcomes, bootstrap CIs, paired deltas |
 | `harness/report.py` | `summary.md` tables + charts |
 | `harness/prompt_sizes.py` | Offline first-call prompt-size estimator; regenerates `results/prompt_sizes.json` |
+| `importance/` | Labelled email set and offline keyword baseline for importance scoring |
 | `results/` | Committed results, `JOURNAL.md` (every run and what changed), `heldout.sha256` |
 
 ## Run
