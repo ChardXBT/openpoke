@@ -91,7 +91,8 @@ def test_anthropic_provider_translates_both_ways():
     out = asyncio.run(anthropic_chat_completion(api_key="k", model="claude-sonnet-5-5", messages=history,
                                                 system="SYS", tools=tools, max_tokens=500,
                                                 client=NS(messages=FakeMessages())))
-    assert sent["system"] == "SYS" and sent["thinking"] == {"type": "between_tools"}
+    assert sent["system"] == [{"type": "text", "text": "SYS", "cache_control": {"type": "ephemeral"}}]
+    assert sent["thinking"] == {"type": "between_tools"}
     assert sent["tools"][0]["input_schema"] == {"type": "object", "properties": {}}
     assert [m["role"] for m in sent["messages"]] == ["user", "assistant", "user"]
     assert sent["messages"][1]["content"][0] == {"type": "tool_use", "id": "tu_1", "name": "search_agents",
