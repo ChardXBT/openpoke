@@ -15,6 +15,7 @@ from .seen_store import GmailSeenStore, get_gmail_seen_store
 from .importance_classifier import classify_email_importance
 from ...logging_config import logger
 from ...utils.timezones import convert_to_user_timezone
+from ..execution.registry import OPEN_EXCLUDED_STATES
 
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
@@ -28,6 +29,28 @@ def _resolve_interaction_runtime() -> "InteractionAgentRuntime":
 
 
 _ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def owned_open_thread(thread_id: Optional[str]) -> bool:
+    """True when a non-archived, not-done agent already owns this Gmail thread."""
+    if not thread_id:
+        return False
+    try:
+        from ..execution.registry import get_agent_registry
+
+        owners = get_agent_registry().owners("thread", thread_id, include_archived=False)
+    except Exception as exc:  # registry lookup must not hide the rest of the poll
+        logger.debug("owned-thread lookup failed", extra={"thread_id": thread_id, "error": str(exc)})
+        return False
+    return any(rec.state not in OPEN_EXCLUDED_STATES for rec in owners)
+
+
+def owned_reply_summary(email: ProcessedEmail) -> str:
+    """Deterministic summary for a reply on a thread an open agent owns."""
+    text = " ".join((email.clean_text or "").split())[:240]
+    subject = email.subject or "No Subject"
+    sender = email.sender or "Unknown Sender"
+    return f"{sender} wrote ({subject}): {text or '(no readable body)'}"
 
 
 def _event_for(email: Optional[ProcessedEmail]):
@@ -214,7 +237,13 @@ class ImportantEmailWatcher:
         processed_ids: List[str] = [email.id for email in aged_emails]
 
         for email in eligible_emails:
-            summary = await classify_email_importance(email)
+            # A reply on a thread an open agent owns always surfaces. Asking the
+            # importance model has dropped those replies before, which left the
+            # waiting agent silent.
+            if owned_open_thread(email.thread_id):
+                summary = owned_reply_summary(email)
+            else:
+                summary = await classify_email_importance(email)
             processed_ids.append(email.id)
             if not summary:
                 continue
@@ -271,4 +300,9 @@ def get_important_email_watcher() -> ImportantEmailWatcher:
         return _watcher_instance
 
 
-__all__ = ["ImportantEmailWatcher", "get_important_email_watcher"]
+__all__ = [
+    "ImportantEmailWatcher",
+    "get_important_email_watcher",
+    "owned_open_thread",
+    "owned_reply_summary",
+]
