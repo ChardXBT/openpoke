@@ -314,20 +314,44 @@ def test_watch_registration_rejects_empty_topic_and_bad_expiration(tmp_path):
 
 
 def override_route_settings(app, **values):
-    """FastAPI keys overrides by the exact dependency object; config reloads in other tests."""
+    """Override Gmail push settings without relying on FastAPI route internals.
+
+    FastAPI keys overrides by the exact dependency object. Newer releases nest
+    included routers and no longer expose prefixed paths on `_effective_candidates`,
+    so this walks both public route tables and the Gmail router's own dependency.
+    """
     from types import SimpleNamespace
 
+    fake = SimpleNamespace(**values)
+    wanted_suffixes = ("/gmail/push", "/gmail/push/watch")
+
+    def consider(route):
+        path = getattr(route, "path", "") or ""
+        if not path.endswith(wanted_suffixes):
+            return
+        dependant = getattr(route, "dependant", None)
+        if dependant is None:
+            return
+        for dep in dependant.dependencies:
+            app.dependency_overrides[dep.call] = lambda fake=fake: fake
+
     def walk(router):
-        for route in router.routes:
-            for candidate in getattr(route, "_effective_candidates", []):
-                if getattr(candidate, "path", "") in {"/api/v1/gmail/push", "/api/v1/gmail/push/watch"}:
-                    for dep in candidate.dependant.dependencies:
-                        app.dependency_overrides[dep.call] = lambda: SimpleNamespace(**values)
-            nested = getattr(route, "original_router", None)
-            if nested is not None:
+        for route in getattr(router, "routes", []) or []:
+            consider(route)
+            for candidate in getattr(route, "_effective_candidates", None) or []:
+                consider(candidate)
+                nested_candidate = getattr(candidate, "original_router", None)
+                if nested_candidate is not None and nested_candidate is not router:
+                    walk(nested_candidate)
+            nested = getattr(route, "original_router", None) or getattr(route, "router", None)
+            if nested is not None and nested is not router:
                 walk(nested)
 
     walk(app.router)
+
+    from server.routes.gmail import get_settings as gmail_get_settings
+
+    app.dependency_overrides[gmail_get_settings] = lambda fake=fake: fake
 
 
 def test_default_push_state_path_honors_configured_data_dir(tmp_path, monkeypatch):
