@@ -9,7 +9,7 @@ schemas, a live model, Gmail stubbed, one isolated in-memory world copy per scen
 |---|---|
 | `schema.py` | Shared types: `World`, `WorldAgent`, `Scenario`, `Gold`, `PreparedTurn`, `Setup` |
 | `world/generate.py` | `build_world(size, seed)`: 30 core agents + realistic filler up to 20,000 |
-| `world/scenarios.py` | `build_scenarios(world)`: 10 families; seed 1 = dev (78), seed 2 = held-out (31) |
+| `world/scenarios.py` | `build_scenarios(world)`: 10 families; seed 1 = dev (78), seed 2 = held-out (31), seed 3 = heldout2 |
 | `setups/` | B0 `b0_names` (OpenPoke today), B1 `b1_cards` (every agent with a card), B2 `b2_common` (the common fork answer), `ours` (+ ablations `ours-no_resolver`, `ours-no_contract`, `ours-no_related`) |
 | `setups/upstream/` | Upstream system prompt and tool schemas vendored from `5b5f635` (B0–B2 use these) |
 | `harness/llm.py` | OpenRouter / OpenAI-direct client, per-provider spend ledger, hard caps |
@@ -23,7 +23,7 @@ schemas, a live model, Gmail stubbed, one isolated in-memory world copy per scen
 
 ```bash
 pip install -r server/requirements.txt -r evals/requirements.txt pytest
-python -m pytest                       # offline, no keys (182 passed; pytest.ini already adds -q,
+python -m pytest                       # offline, no keys; pytest.ini already adds -q,
                                        # so an extra -q hides the pass/fail count line)
 
 # a dev run (needs OPENROUTER_API_KEY in .env)

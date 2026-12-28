@@ -6,7 +6,7 @@ clone to a Poke that knows you, plus what it stores and how to make it forget.
 ## 1. Start it (five minutes, no Gmail needed)
 
 ```bash
-git clone https://github.com/ChardXBT/openpoke && cd openpoke && git checkout agent-overload
+git clone https://github.com/ChardXBT/openpoke && cd openpoke
 python3 -m venv .venv && source .venv/bin/activate        # Windows: .\.venv\Scripts\Activate.ps1
 pip install -r server/requirements.txt
 npm install --prefix web
